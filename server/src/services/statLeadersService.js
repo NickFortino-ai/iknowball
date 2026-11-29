@@ -196,7 +196,24 @@ const SPORT_CONFIG = {
       { name: 'passingTouchdowns', label: 'Pass TD' },
       { name: 'rushingYards', label: 'Rush Yds' },
       { name: 'receivingYards', label: 'Rec Yds' },
-      { name: 'totalTouchdowns', label: 'TDs' },
+      // ESPN publishes NO totalTouchdowns leader category for college
+      // football. It has 13 categories to the NFL's 16, and totalTouchdowns
+      // and totalPoints are two of the three missing — so this entry asked
+      // allCats.find for a key that does not exist, got undefined, and the
+      // tab was silently dropped. It had never once rendered. Same shape of
+      // failure as threePointFieldGoalsMade below.
+      //
+      // Built instead from the two categories ESPN does publish, which also
+      // makes it the same stat the NFL board shows: nflLeadersFromStats
+      // sums rush_td + rec_td, so neither board counts return touchdowns.
+      {
+        name: 'totalTouchdowns',
+        label: 'TDs',
+        combine: {
+          sources: ['rushingTouchdowns', 'receivingTouchdowns'],
+          statNames: ['rushingTouchdowns', 'receivingTouchdowns'],
+        },
+      },
       { name: 'sacks', label: 'Sacks' },
       { name: 'interceptions', label: 'INTs' },
       // ESPN's totalTackles is SOLO + ASSISTED combined, which is the stat
@@ -236,6 +253,91 @@ const SPORT_CONFIG = {
       { name: 'blocks', label: 'BLK', totalFromPerGame: { source: 'blocksPerGame', statName: 'blocks' } },
     ],
   },
+}
+
+// Build one synthetic leader category by summing an athlete's value across
+// several of ESPN's, for a stat it ranks in pieces but not as a whole.
+//
+// The summed value here is only a LOWER BOUND and the ranking is provisional:
+// each source list is finite, so a player below its floor contributes nothing
+// from it. On 2026-11-29 the college football lists bottomed out at 7 rushing
+// and 5 receiving TDs, which already costs Nate Sheppard his 4 receiving
+// scores (20 instead of 24). fetchOne therefore dereferences a wider window
+// of these and re-ranks on each athlete's real season totals — the same
+// two-pass shape the per-game totals categories use.
+function mergeLeaderCategories(allCats, sources) {
+  const byAthlete = new Map()
+  const seenIn = new Map() // athlete id → Set<source>
+  const floors = {} // source → smallest value that list still shows
+
+  for (const source of sources) {
+    const cat = allCats.find((c) => c.name === source)
+    if (!cat) continue
+    // ESPN lists the same athlete more than once inside a single category —
+    // same ref, same value — which fetchOne dedupes for ordinary categories
+    // and which summing would turn into double credit for a player's own
+    // stat. The college football lists happen not to do it today; the NFL
+    // ones demonstrably do, and this function is not sport-specific.
+    const countedHere = new Set()
+    for (const entry of cat.leaders || []) {
+      const id = String(entry.athlete?.$ref || '').match(/athletes\/(\d+)/)?.[1]
+      if (!id || countedHere.has(id)) continue
+      countedHere.add(id)
+      const v = entry.value || 0
+      floors[source] = Math.min(floors[source] ?? Infinity, v)
+      const prev = byAthlete.get(id)
+      if (prev) prev.value += v
+      else byAthlete.set(id, { ...entry, value: v })
+      if (!seenIn.has(id)) seenIn.set(id, new Set())
+      seenIn.get(id).add(source)
+    }
+  }
+  if (!byAthlete.size) return null
+
+  // Each entry also carries how high its real total could possibly be. A
+  // player missing from one source list has, by definition, less than that
+  // list's floor in it, and that bounds the gap. combineWindow uses it to
+  // decide how deep to look up actual season totals.
+  const leaders = [...byAthlete.values()].map((entry) => {
+    const id = String(entry.athlete?.$ref || '').match(/athletes\/(\d+)/)?.[1]
+    const hidden = sources
+      .filter((src) => !seenIn.get(id)?.has(src))
+      .reduce((sum, src) => sum + Math.max((floors[src] ?? 1) - 1, 0), 0)
+    return { ...entry, combineCeiling: (entry.value || 0) + hidden }
+  }).sort((a, b) => (b.value || 0) - (a.value || 0))
+
+  return { name: sources.join('+'), displayName: null, leaders }
+}
+
+// How many merged entries to dereference before re-ranking them on their real
+// season totals. Anyone whose ceiling clears the tenth-best lower bound could
+// still make the top ten; nobody else can.
+//
+// Scanned to the end rather than stopped at the first failure: the list is
+// sorted by lower bound, and a ceiling is that plus whatever the lists it
+// omits him from could hide, so ceilings do NOT fall monotonically. A player
+// ranked 40th on his rushing TDs alone can outrank one ranked 30th who is
+// already counted in both.
+//
+// Run on the DIVISION-FILTERED list, which matters: with FCS included the
+// bound asked for 73 entries, most of them Montana and Western Illinois
+// players dropped before anyone is dereferenced. Filtered first it asked for
+// 52 of 211 on 2026-11-29.
+//
+// The cap is a cost ceiling, not part of the bound — each entry costs up to
+// three ESPN round trips and a pathologically flat list should not turn one
+// tab into hundreds of them. The bound is also worst-case by construction: it
+// credits every absent player with the largest total his missing lists could
+// be hiding. The same top ten came back at a window of 25, 40 and 60, so it
+// is slack, not a live constraint. If the cap ever binds, the board can only
+// lose someone outside the top ten on both of his component stats.
+function combineWindow(entries) {
+  const tenthBest = entries[9]?.value ?? 0
+  let window = 10
+  entries.forEach((entry, i) => {
+    if ((entry.combineCeiling ?? entry.value ?? 0) >= tenthBest) window = i + 1
+  })
+  return Math.min(window, 60)
 }
 
 const CURRENT_YEAR = new Date().getUTCFullYear()
@@ -280,6 +382,11 @@ async function fetchCategoriesForSport(espnPath, categoryNames, typeCode = 2, se
   // with the requester's own name + statName so downstream code can
   // dereference each athlete's totals + re-rank.
   const picked = categoryNames.map((cn) => {
+    if (cn.combine) {
+      const merged = mergeLeaderCategories(allCats, cn.combine.sources)
+      if (!merged) return null
+      return { ...merged, requestedName: cn.name, totalStatName: null, combineStatNames: cn.combine.statNames }
+    }
     const espnKey = cn.totalFromPerGame?.source || cn.name
     const cat = allCats.find((c) => c.name === espnKey)
     if (!cat) return null
@@ -318,28 +425,56 @@ function formatCategoryValue(categoryName, value) {
   return n.toFixed(1)
 }
 
-async function dereferenceLeader(entry, categoryName, totalStatName) {
+// Read one stat out of an athlete's season statistics payload.
+//
+// `scoring` is tried first because the SAME stat name means different things
+// in different splits. Michael Hawkins Jr. on 2026-11-29 carried
+// totalTouchdowns = 35 under passing/rushing/receiving (every TD he was
+// involved in, passes included) and 21 under scoring (the ones he scored
+// himself). A first-match-wins scan reads 35 for a stat the NFL board
+// defines as 21.
+function readSeasonStat(stats, statName, preferSplit = null) {
+  const cats = stats?.splits?.categories || []
+  if (preferSplit) {
+    const preferred = cats.find((c) => c.name === preferSplit)
+    const hit = (preferred?.stats || []).find((x) => x.name === statName)
+    if (hit) return hit.value
+  }
+  for (const cat of cats) {
+    const s = (cat.stats || []).find((x) => x.name === statName)
+    if (s) return s.value
+  }
+  return null
+}
+
+async function dereferenceLeader(entry, categoryName, totalStatName, sumStatNames = null) {
   // Athlete + team + (optionally) full season statistics come as $ref
   // URLs. Fetch in parallel and unwrap. totalStatName is set for
   // categories where we want a raw total instead of the per-game
-  // value ESPN's leader ranking returns (e.g. WNBA steals/blocks).
+  // value ESPN's leader ranking returns (e.g. WNBA steals/blocks);
+  // sumStatNames for a category assembled out of several stats.
+  const needsStats = !!totalStatName || !!sumStatNames?.length
   const [athleteRes, teamRes, statsRes] = await Promise.allSettled([
     entry.athlete?.$ref ? fetchJson(entry.athlete.$ref) : Promise.resolve(null),
     entry.team?.$ref ? fetchJson(entry.team.$ref) : Promise.resolve(null),
-    totalStatName && entry.statistics?.$ref ? fetchJson(entry.statistics.$ref) : Promise.resolve(null),
+    needsStats && entry.statistics?.$ref ? fetchJson(entry.statistics.$ref) : Promise.resolve(null),
   ])
   const athlete = athleteRes.status === 'fulfilled' ? athleteRes.value : null
   const team = teamRes.status === 'fulfilled' ? teamRes.value : null
+  const stats = statsRes.status === 'fulfilled' ? statsRes.value : null
 
   let value = entry.value
-  if (totalStatName) {
-    const stats = statsRes.status === 'fulfilled' ? statsRes.value : null
-    let found = null
-    for (const cat of stats?.splits?.categories || []) {
-      const s = (cat.stats || []).find((x) => x.name === totalStatName)
-      if (s) { found = s.value; break }
+  if (sumStatNames?.length) {
+    // Fall back to the merged leader-list value if the statistics payload
+    // is unreachable — a lower bound beats dropping the player entirely.
+    let total = null
+    for (const n of sumStatNames) {
+      const v = readSeasonStat(stats, n, 'scoring')
+      if (v != null) total = (total ?? 0) + Number(v)
     }
-    value = found ?? null
+    value = total ?? entry.value ?? null
+  } else if (totalStatName) {
+    value = readSeasonStat(stats, totalStatName) ?? null
   }
 
   return {
@@ -407,6 +542,10 @@ async function fetchOne(sportKey) {
     const cfgEntry = config.categories.find((c) => c.name === requestedName)
     const label = cfgEntry?.label || cat.displayName
     const isTotalOfPerGame = !!cat.totalStatName
+    // Combined categories rank on a lower bound until their athletes are
+    // dereferenced, so they need the same wide-window-then-re-sort pass.
+    const isCombined = !!cat.combineStatNames?.length
+    const needsRerank = isTotalOfPerGame || isCombined
     // ESPN returns each athlete TWICE in these categories — same athlete
     // ref, same team, same value. Verified live against the NFL 2026
     // passingYards category, which returned six entries for three players.
@@ -422,12 +561,12 @@ async function fetchOne(sportKey) {
       seenAthlete.add(key)
       return true
     })
-    const topN = distinct.slice(0, isTotalOfPerGame ? 25 : 10)
+    const topN = distinct.slice(0, needsRerank ? (isCombined ? combineWindow(distinct) : 25) : 10)
     const leaders = await Promise.all(
-      topN.map((l) => dereferenceLeader(l, requestedName, cat.totalStatName).catch(() => null)),
+      topN.map((l) => dereferenceLeader(l, requestedName, cat.totalStatName, cat.combineStatNames).catch(() => null)),
     )
     let ranked = leaders.filter(Boolean)
-    if (isTotalOfPerGame) {
+    if (needsRerank) {
       ranked.sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity))
       ranked = ranked.slice(0, 10)
     }
