@@ -22,6 +22,30 @@ const UNANNOUNCED_RECORD_KEYS = new Set([
   'highest_prop_pct',   // "Sharpest Prop Picker"
 ])
 
+// Records where a LOWER value is the better one.
+//
+// updateRecord's comparison was written for bigger-is-better and had no
+// direction handling, so all four of these were inverted: a genuine
+// improvement FAILED the guard and was rejected, while a WORSENING passed
+// it and got announced.
+//
+// The stored values never actually went wrong, because the 4 AM full
+// recalc force-sets every record and bypasses updateRecord entirely. What
+// went wrong is that improvements landed SILENTLY — no notification, no
+// record_history row, so nothing in the Hub feed.
+// fewest_picks_to_baller went 45 -> 9 that way; the only history row it
+// has is its original claim.
+//
+// These are also the only four records in the 'efficiency' category, but
+// category is a display grouping, so the direction is listed explicitly
+// here rather than derived from it.
+const LOWER_IS_BETTER_RECORD_KEYS = new Set([
+  'fewest_picks_to_baller',
+  'fewest_picks_to_elite',
+  'fewest_picks_to_hof',
+  'fewest_picks_to_goat',
+])
+
 // Tier thresholds (mirrored from client scoring.js)
 const TIER_THRESHOLDS = [
   { name: 'GOAT', minPoints: 3000 },
@@ -56,8 +80,14 @@ async function updateRecord(key, holderId, value, metadata = {}) {
 
   if (!existing) return false
 
-  // Existing holder retains on tie (strict >)
-  if (existing.record_value !== null && value <= existing.record_value) return false
+  // Existing holder retains on tie (strict comparison, in whichever
+  // direction counts as better for this record).
+  if (existing.record_value !== null) {
+    const beatsExisting = LOWER_IS_BETTER_RECORD_KEYS.has(key)
+      ? value < existing.record_value
+      : value > existing.record_value
+    if (!beatsExisting) return false
+  }
 
   const previousHolderId = existing.record_holder_id
   const previousValue = existing.record_value
