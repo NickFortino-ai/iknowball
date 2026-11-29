@@ -1169,10 +1169,16 @@ router.get('/player/:espnId/gamelog', async (req, res) => {
       return dateB.localeCompare(dateA)
     })
 
-    // NFL only plays 17 regular + 4 postseason games — cap at 25 so
-    // we surface the full season. All other sports have 60-160 game
-    // seasons where the last 10 is the useful window.
-    const gameCap = isNFL ? 25 : 10
+    // Football plays a short season — 17 regular + 4 postseason in the NFL,
+    // 12 + a conference championship + bowl or playoff games in college — so
+    // cap at 25 and surface all of it. Other sports run 60-160 games, where
+    // the last 10 is the useful window.
+    //
+    // College was in the 10 bucket with basketball and baseball, which cut
+    // Nate Sheppard's season off at week 3 of 13 on a modal whose whole job
+    // is the season. The modal body already scrolls (max-h-[85vh]
+    // overflow-y-auto), so the extra rows need nothing from the client.
+    const gameCap = isFootball ? 25 : 10
     // Per-game DFS fantasy points for sports we score. Non-fantasy
     // contest surfaces ignore the field; DFS modals render it.
     let fptsFn = null
