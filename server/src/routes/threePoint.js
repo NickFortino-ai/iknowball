@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { requireAuth } from '../middleware/auth.js'
 import { supabase } from '../config/supabase.js'
 import { getNBAPlayerPool } from '../services/nbaDfsService.js'
+import { isRuledOutForGame } from '../utils/injuryComment.js'
 import { fetchESPNScoreboard } from '../services/espnService.js'
 import { leagueEndSportsDay } from '../utils/sportsDay.js'
 import { logger } from '../utils/logger.js'
@@ -178,14 +179,21 @@ router.get('/picks', async (req, res) => {
   const picks = data || []
   const stateByTeam = await buildNbaGameStateByTeam(date)
   const espnIds = [...new Set(picks.map((p) => p.espn_player_id).filter(Boolean))]
+  // Same promotion the pool does (see getNBAPlayerPool): a player ESPN ruled
+  // out of this game reads as Out on the badge even while the roster feed
+  // still calls him Day-To-Day.
   const injuryByEspnId = {}
   if (espnIds.length) {
     const { data: salaryRows } = await supabase
       .from('nba_dfs_salaries')
-      .select('espn_player_id, injury_status')
+      .select('espn_player_id, injury_status, injury_detail')
       .eq('game_date', date)
       .in('espn_player_id', espnIds)
-    for (const r of salaryRows || []) injuryByEspnId[r.espn_player_id] = r.injury_status
+    for (const r of salaryRows || []) {
+      injuryByEspnId[r.espn_player_id] = r.injury_status === 'Out' || isRuledOutForGame(r.injury_detail, date)
+        ? 'Out'
+        : r.injury_status
+    }
   }
   const enriched = picks.map((p) => {
     const g = stateByTeam[(p.team || '').toUpperCase()]
@@ -379,10 +387,14 @@ router.get('/standings', async (req, res) => {
   if (todayEspnIds.length) {
     const { data: salaryRows } = await supabase
       .from('nba_dfs_salaries')
-      .select('espn_player_id, injury_status')
+      .select('espn_player_id, injury_status, injury_detail')
       .eq('game_date', today)
       .in('espn_player_id', todayEspnIds)
-    for (const r of salaryRows || []) injuryByEspnId[r.espn_player_id] = r.injury_status
+    for (const r of salaryRows || []) {
+      injuryByEspnId[r.espn_player_id] = r.injury_status === 'Out' || isRuledOutForGame(r.injury_detail, today)
+        ? 'Out'
+        : r.injury_status
+    }
   }
 
   const now = Date.now()

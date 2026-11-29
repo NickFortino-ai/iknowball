@@ -1,5 +1,6 @@
 import { supabase } from '../config/supabase.js'
 import { logger } from '../utils/logger.js'
+import { isRuledOutForGame } from '../utils/injuryComment.js'
 import { fetchGameLog, calcWeightedFppg, fetchDefensiveRankings, applyDefensiveAdjustment } from '../utils/dfsAlgorithm.js'
 import { writeEspnBlurb } from './playerBlurbService.js'
 import { fetchAll } from '../utils/fetchAll.js'
@@ -74,6 +75,23 @@ export async function getNBAPlayerPool(date) {
       const override = (player.team ? overrideMap[`${pn}|${player.team.toLowerCase()}`] : null)
         ?? overrideMap[pn]
       if (override) player.position = override
+    }
+  }
+
+  // A player ESPN has ruled out of THIS game while still listing him
+  // Day-To-Day is, for every purpose a pool serves, Out. Promoted here rather
+  // than written to the row because two jobs write injury_status —
+  // refreshNBAInjuries from the roster feed and syncInjuries from team_intel
+  // — and they would take turns undoing each other. injury_detail has a
+  // single writer, so deriving from it at read time is stable.
+  //
+  // isRuledOutForGame requires the comment to name THIS game's weekday, so a
+  // ruling about last night cannot hide a healthy player from tonight's pool.
+  for (const player of data) {
+    if (player.injury_status === 'Out') continue
+    if (isRuledOutForGame(player.injury_detail, date)) {
+      player.ruled_out = true
+      player.injury_status = 'Out'
     }
   }
 
@@ -291,6 +309,36 @@ export async function setNBASalaries(salaries) {
   return { updated: salaries.length }
 }
 
+// ESPN publishes injury PROSE in exactly one place per sport: the league-wide
+// /{sport}/injuries endpoint. The per-team roster feed we build salaries from
+// returns `shortComment` empty on every entry — verified against all five
+// flagged Bucks on 2026-11-28 — which is why injury_detail has been null on
+// every NBA salary row ever written, and why nothing downstream could tell a
+// player ruled out an hour before tip from one who was merely day-to-day.
+//
+// One call covers all 30 teams. The entries carry no athlete.id, only a
+// playercard link with the id in its path, so pull it from there.
+async function fetchNbaInjuryComments() {
+  const comments = new Map()
+  try {
+    const res = await fetch('https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries')
+    if (!res.ok) return comments
+    const data = await res.json()
+    for (const team of data.injuries || []) {
+      for (const entry of team.injuries || []) {
+        const href = (entry.athlete?.links || []).map((l) => l.href).find((h) => /\/id\/\d+\//.test(h || ''))
+        const id = href ? (href.match(/\/id\/(\d+)\//) || [])[1] : null
+        if (!id) continue
+        const comment = entry.shortComment || entry.longComment || null
+        if (comment) comments.set(String(id), comment)
+      }
+    }
+  } catch (err) {
+    logger.warn({ err: err.message }, 'ESPN league-wide NBA injuries fetch failed; injury comments unavailable this pass')
+  }
+  return comments
+}
+
 // Refresh injury_status / injury_detail on already-generated salary rows
 // without recomputing salaries. nbaSalariesAreStale only flags game-time
 // changes, so once a date's salaries are written the injury fields never
@@ -319,6 +367,12 @@ export async function refreshNBAInjuries(date, season) {
   }
   if (!teamIds.size) return { refreshed: 0, reason: 'no team ids' }
 
+  // Comments come from the league-wide endpoint, status from the per-team
+  // roster. The roster is still the authority on WHO is flagged and who has
+  // been cleared — a player absent from the injuries endpoint is healthy, and
+  // only the roster loop can transition his row's status back to null.
+  const comments = await fetchNbaInjuryComments()
+
   const injuryByPlayer = new Map()
   for (const teamId of teamIds) {
     try {
@@ -330,7 +384,11 @@ export async function refreshNBAInjuries(date, season) {
         const injury = athlete.injuries?.[0]
         injuryByPlayer.set(String(athlete.id), {
           injury_status: injury?.status || null,
-          injury_detail: injury?.shortComment || null,
+          // Keep the roster's own comment as the fallback so this never
+          // regresses if ESPN starts populating it.
+          injury_detail: injury
+            ? (comments.get(String(athlete.id)) || injury.shortComment || null)
+            : null,
         })
       }
     } catch { continue }

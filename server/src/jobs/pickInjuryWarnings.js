@@ -4,6 +4,7 @@ import { createNotification } from '../services/notificationService.js'
 import { getCurrentNflWeek } from '../services/tdPassService.js'
 import { todaySportsDay } from '../utils/sportsDay.js'
 import { normalizeName } from '../utils/name.js'
+import { isRuledOutForGame } from '../utils/injuryComment.js'
 
 // Reusing nfl_injury_warning as the notification type so we don't need a
 // migration to add a new type. Body text describes the actual sport/format.
@@ -158,27 +159,40 @@ export async function sendPickInjuryWarnings() {
   if (sentTotal > 0) logger.info({ sent: sentTotal }, 'Pick injury warnings sent')
 }
 
-async function runDailyEspnFormat({ table, salaryTable, label, statName, sportKey, today, sentSet }) {
-  const pron = pronounsForSport(sportKey)
-  // Find Out players in today's salaries
-  const { data: outSalaries } = await supabase
-    .from(salaryTable)
-    .select('espn_player_id, player_name')
-    .eq('game_date', today)
-    .eq('injury_status', 'Out')
-
-  // playerId → { name, reason: 'out' | 'not_starting' }. Out is the stronger
-  // signal (definite scratch, not just a lineup-card decision), so we let
-  // Out win if a player somehow shows both statuses.
+/**
+ * Players on a date's salary board who cannot help a lineup, as
+ * espn_player_id -> { name, reason }.
+ *
+ * Two signals, because `injury_status` alone misses the most damaging case.
+ * ESPN rules a player out of a specific game in its injury COMMENT while the
+ * roster feed it takes status from still says Day-To-Day: Tyler Herro was
+ * ruled out an hour before a Saturday tip on 2026-11-28, stayed pickable at
+ * $8,700, and the user who took him was never warned. isRuledOutForGame
+ * demands the comment name THIS game's weekday, so last night's ruling cannot
+ * fire a warning about a player who is fine tonight.
+ *
+ * Out wins over not_starting — a definite scratch, not a lineup-card decision
+ * — if a player somehow carries both.
+ */
+async function flaggedUnavailablePlayers({ salaryTable, today }) {
   const flagged = new Map()
-  for (const s of outSalaries || []) {
-    if (s.espn_player_id) flagged.set(s.espn_player_id, { name: s.player_name, reason: 'out' })
+
+  const { data: rows } = await supabase
+    .from(salaryTable)
+    .select('espn_player_id, player_name, injury_status, injury_detail')
+    .eq('game_date', today)
+    .not('injury_status', 'is', null)
+  for (const s of rows || []) {
+    if (!s.espn_player_id) continue
+    if (s.injury_status === 'Out' || isRuledOutForGame(s.injury_detail, today)) {
+      flagged.set(s.espn_player_id, { name: s.player_name, reason: 'out' })
+    }
   }
 
   // MLB adds a lineup_status column that flips to 'not_starting' when a
   // pitcher isn't the day's probable or a hitter isn't in the batting order.
-  // For daily pick contests (Strikeouts, HR Derby, MLB DFS), a not-starting
-  // player scores 0 same as an Out player — warn about it too.
+  // For daily formats a not-starting player scores 0 the same as an Out
+  // player, so warn about it too.
   if (salaryTable === 'mlb_dfs_salaries') {
     const { data: nsSalaries } = await supabase
       .from(salaryTable)
@@ -192,6 +206,12 @@ async function runDailyEspnFormat({ table, salaryTable, label, statName, sportKe
     }
   }
 
+  return flagged
+}
+
+async function runDailyEspnFormat({ table, salaryTable, label, statName, sportKey, today, sentSet }) {
+  const pron = pronounsForSport(sportKey)
+  const flagged = await flaggedUnavailablePlayers({ salaryTable, today })
   if (!flagged.size) return 0
   const flaggedIds = [...flagged.keys()]
 
@@ -234,33 +254,7 @@ async function runDailyEspnFormat({ table, salaryTable, label, statName, sportKe
 
 async function runDfsRosterFormat({ rosterTable, slotTable, salaryTable, label, sportKey, today, sentSet }) {
   const pron = pronounsForSport(sportKey)
-  // Find Out players in today's salaries
-  const { data: outSalaries } = await supabase
-    .from(salaryTable)
-    .select('espn_player_id, player_name')
-    .eq('game_date', today)
-    .eq('injury_status', 'Out')
-
-  const flagged = new Map()
-  for (const s of outSalaries || []) {
-    if (s.espn_player_id) flagged.set(s.espn_player_id, { name: s.player_name, reason: 'out' })
-  }
-
-  // MLB salary tables carry lineup_status — same rationale as
-  // runDailyEspnFormat: not-starting = 0 points, warn about it.
-  if (salaryTable === 'mlb_dfs_salaries') {
-    const { data: nsSalaries } = await supabase
-      .from(salaryTable)
-      .select('espn_player_id, player_name')
-      .eq('game_date', today)
-      .eq('lineup_status', 'not_starting')
-    for (const s of nsSalaries || []) {
-      if (s.espn_player_id && !flagged.has(s.espn_player_id)) {
-        flagged.set(s.espn_player_id, { name: s.player_name, reason: 'not_starting' })
-      }
-    }
-  }
-
+  const flagged = await flaggedUnavailablePlayers({ salaryTable, today })
   if (!flagged.size) return 0
   const flaggedIds = [...flagged.keys()]
 
