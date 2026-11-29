@@ -108,7 +108,7 @@ export async function fetchCompletedGameStats(date) {
   // this sport. These jobs run on a fixed cadence year-round, so in the
   // offseason every cycle was a wasted request. See hasGamesOnDate.
   if (!(await hasGamesOnDate('baseball_mlb', date))) {
-    return { playerStats: [], allFinal: true, hasGames: false }
+    return { playerStats: [], allFinal: true, hasGames: false, coveredTeams: new Set() }
   }
   let events
   try {
@@ -118,14 +118,19 @@ export async function fetchCompletedGameStats(date) {
     events = data.events || []
   } catch (err) {
     logger.error({ err, date }, 'Failed to fetch ESPN MLB scoreboard for DFS scoring')
-    return { playerStats: [], allFinal: false, hasGames: false }
+    return { playerStats: [], allFinal: false, hasGames: false, coveredTeams: new Set() }
   }
   logger.info({ date, eventCount: events.length }, 'MLB scrape: scoreboard fetched')
 
-  if (!events.length) return { playerStats: [], allFinal: true, hasGames: false }
+  if (!events.length) return { playerStats: [], allFinal: true, hasGames: false, coveredTeams: new Set() }
 
   let allFinal = true
   const playerStats = []
+  // Team abbreviations whose box score we actually parsed — see the matching
+  // comment in scoreNBADFS. A batter with no AB and a pitcher with no IP are
+  // both skipped above, so "absent from playerStats" covers bench players as
+  // well as unscraped games, and only this set tells them apart.
+  const coveredTeams = new Set()
 
   for (const event of events) {
     // Each game is wrapped so a malformed box score never kills the scrape.
@@ -172,6 +177,8 @@ export async function fetchCompletedGameStats(date) {
     // occasional second season-splits group ESPN emits doesn't overwrite
     // the real per-game row via the espnPlayerId dedup downstream.
     for (const team of boxScore.boxscore?.players || []) {
+      const teamAbbrev = team.team?.abbreviation
+      if (teamAbbrev) coveredTeams.add(String(teamAbbrev).toUpperCase())
       let battingProcessed = false
       let pitchingProcessed = false
       for (const statGroup of team.statistics || []) {
@@ -262,7 +269,7 @@ export async function fetchCompletedGameStats(date) {
     }
   }
 
-  return { playerStats, allFinal, hasGames: true }
+  return { playerStats, allFinal, hasGames: true, coveredTeams }
 }
 
 /**

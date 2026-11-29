@@ -60,7 +60,7 @@ const CONTESTS = [
 async function verifyAndHealContest(contest, date) {
   const { data: picks } = await supabase
     .from(contest.picksTable)
-    .select(`id, espn_player_id, player_name, ${contest.pickStatColumn}`)
+    .select(`id, espn_player_id, player_name, team, ${contest.pickStatColumn}`)
     .eq('game_date', date)
   if (!picks?.length) return { picksCount: 0, healed: [], unfixable: [] }
 
@@ -81,6 +81,13 @@ async function verifyAndHealContest(contest, date) {
   // score — which left this job unable to tell "sat out" from "we never got
   // the data". Only the first is normal, and it was being emailed hourly.
   let dnpPlayerIds = new Set()
+  // Team abbreviations whose box score we actually read. ESPN leaves a player
+  // who is not on the active game roster out of the box score ENTIRELY — no
+  // DNP line — so dnpPlayerIds cannot see a late scratch. Tyler Herro was
+  // ruled out an hour before MIL-OKC on 2026-11-28 while ESPN's roster feed
+  // still carried him Day-To-Day, so he passed both filters below and emailed
+  // as a coverage gap for a pick that was already scored correctly at 0.
+  let coveredTeams = new Set()
   // espn ids we already know were unavailable — see the inactive check below.
   const inactiveIds = new Set()
   if (contest.salaryTable) {
@@ -97,6 +104,7 @@ async function verifyAndHealContest(contest, date) {
     upstream = result.playerStats || []
     allFinal = result.allFinal !== false
     dnpPlayerIds = result.dnpPlayerIds || new Set()
+    coveredTeams = result.coveredTeams || new Set()
   } catch (err) {
     logger.error({ err: err.message, contest: contest.label, date }, 'Upstream fetch failed during verify')
     return { picksCount: picks.length, healed: [], unfixable: [], error: err.message }
@@ -121,6 +129,9 @@ async function verifyAndHealContest(contest, date) {
   let pendingGames = 0
   // Picks on players who were listed but did not play. Logged, never emailed.
   let dnpCount = 0
+  // Picks on players absent from a box score we DID read. Logged, never
+  // emailed — see coveredTeams.
+  let scratchCount = 0
   // Dedup picks by espn_player_id so we don't fix the same player N
   // times — the stats table is keyed once per player per date.
   const seenStatsFix = new Set()
@@ -146,6 +157,14 @@ async function verifyAndHealContest(contest, date) {
       // already recorded ourselves in the salary table.
       if (inactiveIds.has(String(pick.espn_player_id))) {
         dnpCount++
+        continue
+      }
+      // His team's box score was parsed and he is not in it. Whatever the
+      // feed says about his status, he did not play, so his real line is zero
+      // and the pick is already right. This is the only check that holds once
+      // ESPN drops a player from the game roster outright.
+      if (coveredTeams.has(String(pick.team || '').toUpperCase())) {
+        scratchCount++
         continue
       }
       // Healing still runs below for players whose games DID finish — this
@@ -215,7 +234,12 @@ async function verifyAndHealContest(contest, date) {
       'Stat coverage: picks on players who did not play; already scored zero, not a gap')
   }
 
-  return { picksCount: picks.length, healed, unfixable, pendingGames, dnpCount }
+  if (scratchCount) {
+    logger.info({ contest: contest.label, date, scratchCount },
+      'Stat coverage: picks on players missing from a box score we did read; scratched, not a gap')
+  }
+
+  return { picksCount: picks.length, healed, unfixable, pendingGames, dnpCount, scratchCount }
 }
 
 export async function verifyStatCoverage() {
@@ -243,7 +267,12 @@ export async function verifyStatCoverage() {
         picks_count: result.picksCount,
         healed_count: result.healed.length,
         unfixable_count: result.unfixable.length,
-        details: { healed: result.healed, unfixable: result.unfixable, error: result.error || null },
+        details: {
+          healed: result.healed,
+          unfixable: result.unfixable,
+          scratched: result.scratchCount || 0,
+          error: result.error || null,
+        },
       })
 
       if (result.healed.length || result.unfixable.length) {

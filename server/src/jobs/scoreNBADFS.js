@@ -68,7 +68,7 @@ export async function fetchCompletedGameStats(date) {
   // this sport. These jobs run on a fixed cadence year-round, so in the
   // offseason every cycle was a wasted request. See hasGamesOnDate.
   if (!(await hasGamesOnDate('basketball_nba', date))) {
-    return { playerStats: [], allFinal: true, hasGames: false, dnpPlayerIds: new Set() }
+    return { playerStats: [], allFinal: true, hasGames: false, dnpPlayerIds: new Set(), coveredTeams: new Set() }
   }
   let events
   try {
@@ -78,15 +78,22 @@ export async function fetchCompletedGameStats(date) {
     events = data.events || []
   } catch (err) {
     logger.error({ err, date }, 'Failed to fetch ESPN NBA scoreboard for DFS scoring')
-    return { playerStats: [], allFinal: false, hasGames: false, dnpPlayerIds: new Set() }
+    return { playerStats: [], allFinal: false, hasGames: false, dnpPlayerIds: new Set(), coveredTeams: new Set() }
   }
 
-  if (!events.length) return { playerStats: [], allFinal: true, hasGames: false, dnpPlayerIds: new Set() }
+  if (!events.length) return { playerStats: [], allFinal: true, hasGames: false, dnpPlayerIds: new Set(), coveredTeams: new Set() }
 
   let allFinal = true
   const playerStats = []
   // espn ids ESPN listed but who logged no minutes — see the DNP skip below.
   const dnpPlayerIds = new Set()
+  // Team abbreviations whose box score we actually parsed. "This player has
+  // no row" means two opposite things, and neither dnpPlayerIds nor allFinal
+  // can separate them: ESPN omits a player who is not on the active game
+  // roster ENTIRELY, with no DNP line, so a late scratch looks identical to a
+  // game we failed to scrape. If the team is in here, the box score was read
+  // and the player simply was not in it.
+  const coveredTeams = new Set()
 
   for (const event of events) {
     // Each game is wrapped in its own try/catch — a malformed box score for one
@@ -123,6 +130,8 @@ export async function fetchCompletedGameStats(date) {
 
       // Extract player stats from box score
       for (const team of boxScore.boxscore?.players || []) {
+        const teamAbbrev = team.team?.abbreviation
+        if (teamAbbrev) coveredTeams.add(String(teamAbbrev).toUpperCase())
         for (const statGroup of team.statistics || []) {
           const headers = statGroup.labels || []
           for (const athlete of statGroup.athletes || []) {
@@ -172,7 +181,7 @@ export async function fetchCompletedGameStats(date) {
     }
   }
 
-  return { playerStats, allFinal, hasGames: true, dnpPlayerIds }
+  return { playerStats, allFinal, hasGames: true, dnpPlayerIds, coveredTeams }
 }
 
 /**
