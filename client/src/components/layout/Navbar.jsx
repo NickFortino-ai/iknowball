@@ -298,6 +298,19 @@ function getNotificationRoute(notification) {
     case 'fantasy_matchup_result':
       return metadata?.leagueId ? `/leagues/${metadata.leagueId}` : null
 
+    // Playoff seeding news → Standings, where the seeds and the playoff
+    // cut line actually are. Both of these were missing from the switch
+    // entirely, so they fell to `default: return null` and rendered as
+    // dead rows: no cursor, no hover, no navigation.
+    //
+    // Both writers already put leagueId in the metadata — the early
+    // mathematical clinch in checkPlayoffClinch and the final seeding
+    // pass in generatePlayoffBracket — so there was nothing to add
+    // server-side. Same ?tab=Standings the league_win tap already uses.
+    case 'fantasy_playoff_clinched':
+    case 'fantasy_playoff_missed':
+      return metadata?.leagueId ? `/leagues/${metadata.leagueId}?tab=Standings` : null
+
     case 'fantasy_bye_warning':
       return metadata?.leagueId ? `/leagues/${metadata.leagueId}?tab=My+Team` : null
 
