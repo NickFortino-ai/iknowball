@@ -61,6 +61,18 @@ export default function NFLSalariesEditor() {
   const generateSalaries = useSyncNFLSalaries()
   const publishSalaries = usePublishNFLSalaries()
   const toggleHidden = useToggleDFSHidden()
+  // Salary-row ids whose visibility the admin has toggled this session.
+  //
+  // The Visible? toggle used to render purely off current state
+  // (hidden || is_backup_qb), which made showing a player a ONE-WAY DOOR:
+  // un-hide someone who isn't flagged a backup QB and the button that did
+  // it disappears, with no way to put him back. Fernando Mendoza hit this
+  // on his week-13 bye — he ties Brett Rypien at $5,500, and is_backup_qb
+  // is a strict `salary < topQb`, so the tie leaves him unflagged.
+  //
+  // Once you've touched a row, its toggle stays put for the rest of the
+  // session regardless of which way you left it.
+  const [toggledRows, setToggledRows] = useState(() => new Set())
   const { data: unpubData, refetch: refetchUnpub } = useAdminDFSUnpublishedCount({ week, season })
   const unpubCount = unpubData?.count ?? 0
   const hasDrafts = unpubCount > 0
@@ -327,6 +339,10 @@ export default function NFLSalariesEditor() {
                   draft={drafts[row.id]?.value}
                   onDraftChange={(v) => setDraft(row.id, v, row)}
                   onOpenDetail={() => setDetailRow(row)}
+                  // A player on his bye is a hide candidate by definition —
+                  // that's what the auto-hide at generation is for — so he
+                  // keeps the toggle whichever way it's currently set.
+                  showToggle={row.hidden || row.is_backup_qb || (row.bye_week != null && row.bye_week === week) || toggledRows.has(row.id)}
                   onSave={async (newSalary) => {
                     try {
                       await updateSalary.mutateAsync({ id: row.id, salary: newSalary })
@@ -351,6 +367,7 @@ export default function NFLSalariesEditor() {
                   onToggleHidden={async () => {
                     try {
                       await toggleHidden.mutateAsync({ id: row.id, hidden: !row.hidden })
+                      setToggledRows((prev) => new Set(prev).add(row.id))
                       toast(`${row.hidden ? 'Showing' : 'Hiding'} ${row.full_name}`, 'success')
                     } catch (err) {
                       toast(err.message || 'Failed to toggle visibility', 'error')
@@ -386,7 +403,7 @@ export default function NFLSalariesEditor() {
   )
 }
 
-function SalaryRow({ row, draft: draftProp, onDraftChange, onSave, onReset, onToggleHidden, onOpenDetail }) {
+function SalaryRow({ row, draft: draftProp, onDraftChange, onSave, onReset, onToggleHidden, onOpenDetail, showToggle }) {
   // The draft lives in the parent so the header can count and bulk-save
   // edits. Undefined means untouched, in which case show the stored price.
   const draft = draftProp === undefined ? String(row.salary) : draftProp
@@ -469,10 +486,11 @@ function SalaryRow({ row, draft: draftProp, onDraftChange, onSave, onReset, onTo
         )}
       </td>
       <td className="px-3 py-2 text-center">
-        {/* Only render the toggle for the rows that actually need it: BACKUP
-            quarterbacks (users shouldn't be tempted to draft them) OR any row
-            already hidden (bye-week auto-hides, etc.) so edge cases can be
-            un-hidden. Starters and all skill/DEF rows show nothing — no
+        {/* `showToggle` is computed by the parent. Only the rows that
+            actually need it get a button: backup quarterbacks (users
+            shouldn't be tempted to draft them), anyone already hidden,
+            anyone on his bye, and anything the admin has toggled this
+            session. Starters and all skill/DEF rows show nothing — no
             visual noise on players who'll never be hidden.
 
             `is_backup_qb` comes from the server, which compares each QB
@@ -482,7 +500,7 @@ function SalaryRow({ row, draft: draftProp, onDraftChange, onSave, onReset, onTo
             eight teams carrying two visible QBs with no way to hide either
             of the backups. A price threshold drifts; "isn't the starter"
             doesn't. */}
-        {(row.hidden || row.is_backup_qb) ? (
+        {showToggle ? (
           <button
             onClick={onToggleHidden}
             className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition-colors ${
