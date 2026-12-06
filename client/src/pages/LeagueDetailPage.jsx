@@ -2528,7 +2528,24 @@ export default function LeagueDetailPage() {
 
       {/* Header */}
       <div className="mb-6 relative z-10">
-        <Link to="/leagues" className="text-xs text-text-muted hover:text-text-secondary transition-colors">
+        {/* Bracket is the one format whose content is allowed to overflow the
+            centered container (lg:overflow-x-visible above, so a 4-round
+            bracket isn't squeezed into max-w-6xl). That leaves this link
+            stranded well to the right of the bracket it sits above, so on
+            desktop pull it out to the page gutter where the logo is.
+
+            calc(50% - 50vw + 1rem) is exact rather than a guessed nudge: 50%
+            is half the container's content box, 50vw half the viewport, so
+            the two cancel to precisely the distance the centered container is
+            inset, and the 1rem puts it back on the page's own gutter. It
+            resolves to 0 on its own at any width where the container isn't
+            capped yet, so there's no second breakpoint to keep in sync. */}
+        <Link
+          to="/leagues"
+          className={`text-xs text-text-muted hover:text-text-secondary transition-colors${
+            league.format === 'bracket' ? ' lg:inline-block lg:ml-[calc(50%-50vw+1rem)]' : ''
+          }`}
+        >
           &larr; My Leagues
         </Link>
         <div className={['bracket', 'fantasy', 'nba_dfs', 'wnba_dfs', 'mlb_dfs', 'hr_derby', 'strikeouts', 'three_point', 'wnba_three_point', 'sacks', 'ints', 'tackles', 'receptions', 'pickem', 'squares', 'survivor', 'td_pass'].includes(league.format) ? 'text-center' : ''}>
