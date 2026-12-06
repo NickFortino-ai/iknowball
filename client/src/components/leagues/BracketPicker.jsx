@@ -620,12 +620,20 @@ export default function BracketPicker({ league, tournament, matchups, existingPi
       )}
 
       {/* Progress */}
-      <div className="bg-bg-card rounded-xl border border-border p-3 mb-4 text-center">
+      {/* Glass edge over the league backdrop: the solid bg-bg-card read as a
+          flat grey slab sitting on the photo. Same treatment SquaresView uses
+          for its panels over a backdrop — bg-bg-primary/40 + backdrop-blur-sm
+          with the text-primary/20 edge, so the image shows through without
+          costing any contrast on the text. */}
+      <div className="bg-bg-primary/40 backdrop-blur-sm rounded-xl border border-text-primary/20 p-3 mb-4 text-center">
         <div className="text-sm">
           <span className="font-semibold text-accent">{Math.min(filledCount, totalRequired)}</span>
           <span className="text-text-muted"> / {totalRequired} required picks made</span>
         </div>
-        <div className="w-full bg-bg-input rounded-full h-1.5 mt-2">
+        {/* bg-bg-input is opaque and would read as a solid bar inside a glass
+            panel. bg-text-primary/10 is what every other progress track in the
+            app already uses — this was the only one that didn't. */}
+        <div className="w-full bg-text-primary/10 rounded-full h-1.5 mt-2">
           <div
             className="bg-accent rounded-full h-1.5 transition-all"
             style={{ width: `${totalRequired > 0 ? Math.min((filledCount / totalRequired) * 100, 100) : 0}%` }}
