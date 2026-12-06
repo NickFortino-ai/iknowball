@@ -306,6 +306,82 @@ function computeWiringRows(byRound, roundList, templateMatchups) {
       }
     })
   }
+
+  // Interleaved feeders produce NESTED bands, not neighbouring ones.
+  //
+  // "Span exactly the rows of your feeders" assumes a matchup's feeders sit
+  // next to each other. In a bracket that crosses, they don't. The CFP has no
+  // reseeding, so the quarterfinals run 1,2,3,4 down the column while the
+  // semifinals pair 1v4 and 2v3: semi 0 spans rows 1-4 and semi 1 spans rows
+  // 2-3, entirely INSIDE it. March Madness does the same at the Final Four.
+  //
+  // Two grid items on overlapping rows in a one-column grid don't overlap on
+  // screen — CSS auto-placement invents a second column and sets them side by
+  // side. That is the bug: the two CFP semifinals rendered horizontally.
+  //
+  // Stacking them alone would be a lie, though. The connector glyph is drawn
+  // inside the TARGET's own band, so it only tells the truth when a matchup's
+  // feeders are the cards directly beside it. Semi 0 is fed by quarterfinals
+  // on rows 1 and 4; parked at rows 1-2 it would appear to be fed by rows 1
+  // and 2 — the wrong game.
+  //
+  // So when the positional order isn't drawable, ignore it and rebuild every
+  // row from the WIRING: walk from the final, visit each matchup's feeders in
+  // feeds_into_slot order (top above bottom), and hand round-1 games
+  // consecutive rows in the order that walk reaches them. Each later matchup
+  // then spans exactly its own subtree, its feeders are always the adjacent
+  // cards to its left, and every glyph is accurate. For the CFP this is the
+  // canonical drawing: first round 8v9, 5v12, 7v10, 6v11 and quarterfinals
+  // 1, 4, 2, 3.
+  //
+  // Only runs when a round actually came out overlapping, and only replaces
+  // the result if the walk reaches every matchup — so a bracket that renders
+  // correctly today, or any wiring too partial to walk, keeps the rows above.
+  const overlapping = roundList.some((rn) => {
+    const bands = (byRound[rn] || []).map((m) => rows.get(keyOf(m))).filter(Boolean)
+    const endOf = (b) => b.start + b.span - 1
+    return bands.some((x, i) => bands.some((y, j) => j > i && x.start <= endOf(y) && y.start <= endOf(x)))
+  })
+
+  if (overlapping) {
+    const slotRank = (f) => (String(f.feeds_into_slot || '').toLowerCase() === 'bottom' ? 1 : 0)
+    const rebuilt = new Map()
+    const visiting = new Set()
+    let nextLeafRow = 1
+    let ok = true
+
+    const assign = (m) => {
+      const key = keyOf(m)
+      if (rebuilt.has(key)) return rebuilt.get(key)
+      if (visiting.has(key)) { ok = false; return null } // cyclic wiring — bail
+      visiting.add(key)
+      const kids = [...(feeders.get(key) || [])].sort(
+        (x, y) => slotRank(x) - slotRank(y) || (x.position ?? 0) - (y.position ?? 0),
+      )
+      let block
+      if (!kids.length) {
+        block = { start: nextLeafRow, span: 1 }
+        nextLeafRow += 1
+      } else {
+        const blocks = kids.map(assign).filter(Boolean)
+        if (!blocks.length) { ok = false; visiting.delete(key); return null }
+        const start = Math.min(...blocks.map((x) => x.start))
+        const end = Math.max(...blocks.map((x) => x.start + x.span - 1))
+        block = { start, span: end - start + 1 }
+      }
+      visiting.delete(key)
+      rebuilt.set(key, block)
+      return block
+    }
+
+    for (const root of byRound[roundList[roundList.length - 1]] || []) assign(root)
+
+    const total = roundList.reduce((n, rn) => n + (byRound[rn] || []).length, 0)
+    if (ok && rebuilt.size === total) {
+      for (const [key, block] of rebuilt) rows.set(key, block)
+    }
+  }
+
   return { rows, feeders, keyOf }
 }
 
