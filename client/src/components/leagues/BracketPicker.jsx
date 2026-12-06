@@ -5,12 +5,12 @@ import BracketDisplay from './BracketDisplay'
 import { getTeamLogoUrl, getTeamLogoFallbackUrl } from '../../lib/teamLogos'
 import { roundSeriesConfig } from '../../lib/bracketSeries'
 
-function PickerTeamLogo({ team, sportKey }) {
+function PickerTeamLogo({ team, sportKey, className = 'w-5 h-5' }) {
   const [src, setSrc] = useState(() => getTeamLogoUrl(team, sportKey))
   const [hidden, setHidden] = useState(false)
   useEffect(() => { setSrc(getTeamLogoUrl(team, sportKey)); setHidden(false) }, [team, sportKey])
   if (!src || hidden) return null
-  return <img src={src} alt="" className="w-5 h-5 object-contain shrink-0" onError={() => {
+  return <img src={src} alt="" className={`${className} object-contain shrink-0`} onError={() => {
     const fallback = getTeamLogoFallbackUrl(team, sportKey)
     if (fallback && fallback !== src) setSrc(fallback)
     else setHidden(true)
@@ -1032,8 +1032,18 @@ export default function BracketPicker({ league, tournament, matchups, existingPi
                 </div>
               )}
 
-              <div className="text-6xl my-4">
-                {'\u{1F3C6}'}
+              {/* Logo first, trophy under it. PickerTeamLogo renders null
+                  when there's no artwork for the team, in which case this
+                  falls back to the trophy on its own exactly as before. */}
+              <div className="flex flex-col items-center my-4">
+                <PickerTeamLogo
+                  team={championModal.team}
+                  sportKey={league.sport}
+                  className="w-28 h-28 drop-shadow-[0_4px_12px_rgba(0,0,0,0.5)]"
+                />
+                <div className="text-5xl mt-3">
+                  {'\u{1F3C6}'}
+                </div>
               </div>
 
               <div className="space-y-2 mt-6">
