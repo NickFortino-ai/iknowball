@@ -4,6 +4,7 @@ import { requireAuth } from '../middleware/auth.js'
 import { logger } from '../utils/logger.js'
 import { expandSportFamily, rollupSportKey } from '../utils/nflFamily.js'
 import { attachNcaafRanks } from '../utils/attachNcaafRanks.js'
+import { dropUnconfirmedGames } from '../utils/unconfirmedGames.js'
 
 const ESPN_BASE = 'https://site.api.espn.com/apis/site/v2/sports'
 const ESPN_PATHS = {
@@ -46,12 +47,23 @@ router.get('/', requireAuth, async (req, res) => {
   const { data, error } = await query
   if (error) throw error
 
+  // Drop conditional playoff games — the feed lists every possible opponent
+  // for an undecided matchup at the same kickoff, which reads as a schedule
+  // on the Picks board and invites picks on games that may never be played.
+  const games = dropUnconfirmedGames(data)
+  if (games.length !== data.length) {
+    logger.info(
+      { sport: sport || 'all', dropped: data.length - games.length },
+      'Hid conditional games with an undecided matchup',
+    )
+  }
+
   // NCAAF rows carry AP ranks so the Picks board can badge and sort marquee
   // matchups. Previously only /scores/strip attached these, which left the
   // Picks page's rank-based sort reading 26+26 for every game.
-  await attachNcaafRanks(data)
+  await attachNcaafRanks(games)
 
-  res.json(data)
+  res.json(games)
 })
 
 router.get('/active-sports', requireAuth, async (req, res) => {
@@ -72,13 +84,20 @@ router.get('/active-sports', requireAuth, async (req, res) => {
   // by ET calendar day in JS. Cheap — active-sports counts are small.
   const sqlCutoff = new Date(now.getTime() + 4 * 24 * 60 * 60 * 1000)
 
-  const { data, error } = await supabase
+  // home_team / away_team / status are selected only so conditional games can
+  // be filtered out below — this endpoint otherwise just counts.
+  const { data: rawData, error } = await supabase
     .from('games')
-    .select('sport_id, sports!inner(key, name), starts_at')
+    .select('sport_id, sports!inner(key, name), starts_at, home_team, away_team, status')
     .eq('status', 'upcoming')
     .lte('starts_at', sqlCutoff.toISOString())
 
   if (error) throw error
+
+  // Same filter the games list applies. Without it a day whose only games are
+  // undecided playoff branches would light up a sport chip that opens to an
+  // empty list — exactly the failure the ET day-window comment above describes.
+  const data = dropUnconfirmedGames(rawData)
 
   const counts = {}
   for (const game of data) {

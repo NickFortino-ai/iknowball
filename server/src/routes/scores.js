@@ -16,6 +16,7 @@ import { getTeamRecords, lookupRecord, lookupShortName } from '../services/teamR
 import { warmScoreboardRecords, lookupScoreboardRecord } from '../services/scoreboardRecordsService.js'
 import { warmMlbLinescores, getMlbLinescoreForGame } from '../services/mlbLinescoresService.js'
 import { attachNcaafRanks } from '../utils/attachNcaafRanks.js'
+import { dropUnconfirmedGames } from '../utils/unconfirmedGames.js'
 
 const router = Router()
 
@@ -153,7 +154,12 @@ router.get('/strip', async (req, res) => {
     const s = sportIdToShort[g.sport_id]
     if (s) out[s].live.push(attach(s, g))
   }
-  for (const g of upcomingRes.data || []) {
+  // Only the upcoming bucket needs this. The feed publishes every possible
+  // opponent for an undecided playoff matchup at the same kickoff — the CFP
+  // quarterfinals arrived as two rows per bye seed — and a strip slot for a
+  // game that may never be played is worse than an empty one. Live and final
+  // games demonstrably happened, so those buckets are left alone.
+  for (const g of dropUnconfirmedGames(upcomingRes.data || [])) {
     const s = sportIdToShort[g.sport_id]
     const cap = s === 'ncaaf' ? NCAAF_UPCOMING_INGEST_CAP : UPCOMING_LIMIT
     if (s && out[s].upcoming.length < cap) out[s].upcoming.push(attach(s, g))
