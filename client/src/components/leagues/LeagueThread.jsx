@@ -76,6 +76,11 @@ export default function LeagueThread({ league }) {
   const scrollRef = useRef(null)
   const inputRef = useRef(null)
   const [autoScroll, setAutoScroll] = useState(true)
+  // Mirror of autoScroll for listeners registered once on mount, which would
+  // otherwise close over the value it had at mount forever.
+  const autoScrollRef = useRef(true)
+  autoScrollRef.current = autoScroll
+  const didInitialScrollRef = useRef(false)
   const [lightbox, setLightbox] = useState(null) // { images, initialIndex } | null
 
   const { data: searchResults } = useSearchUsers(mentionActive ? mentionQuery : '')
@@ -88,12 +93,54 @@ export default function LeagueThread({ league }) {
     return data.pages.flatMap((p) => p.messages || [])
   }, [data])
 
-  // Auto-scroll to bottom on new messages
+  // Opening a thread lands on the NEWEST message, not the oldest.
+  //
+  // This used to be the same smooth scrollIntoView used for new messages,
+  // and it lost two races on mount:
+  //
+  //   1. 'smooth' glides from the top over several frames. Each frame fires
+  //      onScroll -> handleScroll, which sees "not at bottom" and flips
+  //      autoScroll off mid-flight, so the effect that was carrying the
+  //      thread down gives up partway.
+  //   2. A single thread image is `max-h-80 w-auto h-auto` with no
+  //      loading=lazy, so it has NO height until the bytes arrive. We scroll
+  //      to the bottom of a short list, the images then load, the content
+  //      grows by hundreds of pixels, and the retained scrollTop is now near
+  //      the top. The more images in a thread, the further from the bottom
+  //      it opens.
+  //
+  // So the first scroll is an instant jump (no frames to interrupt, no
+  // animation for handleScroll to fight) and it's re-applied whenever media
+  // finishes loading, below.
   useEffect(() => {
+    const el = scrollRef.current
+    if (!el || didInitialScrollRef.current || messages.length === 0) return
+    didInitialScrollRef.current = true
+    el.scrollTop = el.scrollHeight
+  }, [messages.length])
+
+  // Auto-scroll to bottom on new messages (after the initial jump above)
+  useEffect(() => {
+    if (!didInitialScrollRef.current) return
     if (autoScroll && bottomRef.current) {
       bottomRef.current.scrollIntoView({ behavior: 'smooth' })
     }
   }, [messages.length, autoScroll])
+
+  // Re-pin to the bottom as images finish loading and grow the content.
+  // `load` does not bubble, so this listens in the CAPTURE phase on the
+  // scroll container to catch every <img> inside it. Only re-pins while the
+  // user is still at the bottom — if they've scrolled up to read, a late
+  // image must not yank them back down.
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    function onMediaLoad() {
+      if (autoScrollRef.current) el.scrollTop = el.scrollHeight
+    }
+    el.addEventListener('load', onMediaLoad, true)
+    return () => el.removeEventListener('load', onMediaLoad, true)
+  }, [])
 
   // When the keyboard opens on mobile, scroll to latest message
   useEffect(() => {
