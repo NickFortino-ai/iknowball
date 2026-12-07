@@ -3418,6 +3418,29 @@ export default function LeagueDetailPage() {
               <ReportProblemSection league={league} embedded={true} onEmbeddedBack={() => setSettingsView('settings')} />
             ) : (
               <>
+                {/* Who runs this league. Resolved from league.members, which
+                    already joins users(id, username, display_name, ...), so
+                    this needs nothing new from the server. Matched on
+                    commissioner_id rather than role === 'commissioner'
+                    because commissioner_id is the column every permission
+                    check in this file reads. Hidden if the member row can't
+                    be resolved rather than rendering a blank value. */}
+                {(() => {
+                  const commish = (league.members || []).find(
+                    (m) => m.users?.id === league.commissioner_id,
+                  )?.users
+                  const name = commish?.display_name || commish?.username
+                  if (!name) return null
+                  return (
+                    <div className="flex items-baseline justify-between mb-4 px-1 gap-3">
+                      <span className="text-xs uppercase tracking-wider text-text-muted shrink-0">Commissioner</span>
+                      <span className="text-sm font-semibold text-text-primary truncate">
+                        {name}{isCommissioner ? ' (you)' : ''}
+                      </span>
+                    </div>
+                  )
+                })()}
+
                 {league.ends_at && !(league.format === 'fantasy' && fantasySettings?.format !== 'salary_cap') && (
                   <div className="flex items-baseline justify-between mb-4 px-1">
                     <span className="text-xs uppercase tracking-wider text-text-muted">Runs until</span>
