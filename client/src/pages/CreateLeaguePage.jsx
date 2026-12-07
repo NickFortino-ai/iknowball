@@ -479,7 +479,13 @@ Commissioner controls: salary cap, season type (full season or single week), tea
       key: 'ncaaf-playoff-bracket',
       format: 'bracket',
       label: 'NCAAF Playoff Bracket',
-      description: 'Pick every College Football Playoff game from the opening round through the National Championship.',
+      // Deliberately generic. Apple flags trademarked tournament names under
+      // 5.2.1 during the tournament's own window — "World Cup" copy that had
+      // passed three prior reviews was rejected the day the 2026 tournament
+      // began. "College Football Playoff" is a CFP Administration mark and the
+      // playoff runs Dec 18 - Jan 25, so this build is live through it.
+      // See feedback_apple_fifa_during_tournament. Keep this descriptive.
+      description: 'Pick every game of the college football postseason, from the opening round through the national championship.',
       preset: { sport: 'americanfootball_ncaaf' },
     },
   ],
