@@ -805,12 +805,20 @@ export async function getConnectionActivity(userId, before, scope = 'squad', tar
         },
       })
     } else {
-      // Bad beat: fully settled parlay with 5+ legs and exactly 1 lost leg
+      // Bad beat: fully settled parlay with 6+ legs and exactly 1 lost leg
       // (all others won). "One away from cashing" stings more on bigger
-      // parlays; raising the minimum from 4 to 5 legs trims the feed.
+      // parlays, so the minimum has been raised twice — 4 -> 5, then 5 -> 6
+      // on 2026-12-06 because 4-of-5 was still clearing too easily and the
+      // feed was full of them. Of 113 one-leg-away parlays at the time, 64
+      // were 5-leggers; 6+ leaves 49.
+      //
+      // The feed is built from parlays on read, so this is RETROACTIVE:
+      // existing 5-leg bad beats stop rendering as bad beats and fall back
+      // to ordinary settled parlays. Keep this threshold in step with
+      // socialService.js, which labels the same parlays for notifications.
       const lostLegs = parlay.parlay_legs?.filter((l) => l.status === 'lost') || []
       const wonLegs = parlay.parlay_legs?.filter((l) => l.status === 'won') || []
-      if (lostLegs.length === 1 && wonLegs.length === parlay.leg_count - 1 && parlay.leg_count >= 5) {
+      if (lostLegs.length === 1 && wonLegs.length === parlay.leg_count - 1 && parlay.leg_count >= 6) {
         feed.push({
           type: 'bad_beat',
           id: parlay.id,

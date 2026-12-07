@@ -44,10 +44,13 @@ async function reactionTargetLabel(targetType, targetId) {
           .eq('id', targetId)
           .single()
         if (!parlay) return 'parlay'
-        // Match connectionService: bad beat = 1 lost leg, all others won, 5+ legs.
+        // Match connectionService: bad beat = 1 lost leg, all others won, 6+ legs.
+        // Raised from 5 on 2026-12-06. If you change it, change it there too —
+        // a mismatch labels a notification "bad beat" for a parlay the feed
+        // renders as an ordinary loss.
         const lostLegs = (parlay.parlay_legs || []).filter((l) => l.status === 'lost').length
         const wonLegs = (parlay.parlay_legs || []).filter((l) => l.status === 'won').length
-        if (lostLegs === 1 && wonLegs === (parlay.leg_count || 0) - 1 && (parlay.leg_count || 0) >= 5) {
+        if (lostLegs === 1 && wonLegs === (parlay.leg_count || 0) - 1 && (parlay.leg_count || 0) >= 6) {
           return 'bad beat'
         }
         if (parlay.is_correct === true) return 'winning parlay'
