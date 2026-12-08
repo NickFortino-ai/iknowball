@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { useSearchUsers, useSendInvitation, useLeagueInvitations, useSendEmailInvitation } from '../../hooks/useInvitations'
+import { useSearchUsers, useSendInvitation, useLeagueInvitations, useSendEmailInvitation, useInviteAllPreview, useInviteAllIKB } from '../../hooks/useInvitations'
 import { useConnections } from '../../hooks/useConnections'
+import { useAuth } from '../../hooks/useAuth'
 import { toast } from '../ui/Toast'
 import Avatar from '../ui/Avatar'
 import { buildJoinLink } from '../../lib/shareLink'
@@ -20,6 +21,15 @@ export default function InvitePlayerModal({ leagueId, inviteCode, leagueName, fo
   const { data: connections } = useConnections()
   const sendInvitation = useSendInvitation()
   const sendEmailInvitation = useSendEmailInvitation()
+
+  // Platform-admin bulk invite. Gated on is_admin here only to keep the
+  // control out of sight — the server re-checks is_admin AND commissioner
+  // on both the preview and the send, so the UI gate is cosmetic.
+  const { profile } = useAuth()
+  const isPlatformAdmin = !!profile?.is_admin
+  const { data: inviteAllPreview } = useInviteAllPreview(leagueId, isPlatformAdmin)
+  const inviteAllIKB = useInviteAllIKB()
+  const [confirmingInviteAll, setConfirmingInviteAll] = useState(false)
 
   const inviteLink = buildJoinLink(inviteCode, { isBracket: format === 'bracket' })
 
@@ -48,6 +58,22 @@ export default function InvitePlayerModal({ leagueId, inviteCode, leagueName, fo
     if (fail === 0) toast(`Invited ${ok} ${ok === 1 ? 'player' : 'players'}`, 'success')
     else if (ok === 0) toast(`Failed to invite ${fail} ${fail === 1 ? 'player' : 'players'}`, 'error')
     else toast(`Invited ${ok}, ${fail} failed`, 'info')
+  }
+
+  async function handleInviteAllIKB() {
+    try {
+      const result = await inviteAllIKB.mutateAsync(leagueId)
+      setConfirmingInviteAll(false)
+      toast(
+        result.invited > 0
+          ? `Invited ${result.invited} ${result.invited === 1 ? 'user' : 'users'} to ${leagueName || 'the league'}`
+          : 'Everyone has already been invited',
+        result.invited > 0 ? 'success' : 'info',
+      )
+    } catch (err) {
+      setConfirmingInviteAll(false)
+      toast(err.message || 'Failed to invite everyone', 'error')
+    }
   }
 
   async function handleEmailInvite(e) {
@@ -113,6 +139,61 @@ export default function InvitePlayerModal({ leagueId, inviteCode, leagueName, fo
         </div>
 
         <div className="border-t border-border mb-4" />
+
+        {/* Admin only: invite every IKB user who has not been asked yet.
+            Hidden entirely when the pool is empty, so pressing it twice is
+            not even possible — the second render has nothing to offer. */}
+        {isPlatformAdmin && inviteAllPreview?.eligible > 0 && (
+          <div className="mb-4">
+            <h3 className="text-xs text-text-muted uppercase tracking-wider mb-2">Admin</h3>
+            <div className="bg-bg-primary/40 backdrop-blur-sm rounded-xl border border-accent/30 p-3">
+              {confirmingInviteAll ? (
+                <>
+                  <div className="text-sm text-text-primary font-semibold mb-1">
+                    Invite {inviteAllPreview.eligible} {inviteAllPreview.eligible === 1 ? 'user' : 'users'}?
+                  </div>
+                  <div className="text-xs text-text-muted mb-3">
+                    Each one gets an invite and a push notification. This can&apos;t be undone.
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setConfirmingInviteAll(false)}
+                      disabled={inviteAllIKB.isPending}
+                      className="flex-1 py-2 rounded-lg text-xs font-semibold bg-bg-secondary text-text-secondary hover:text-text-primary transition-colors disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      onClick={handleInviteAllIKB}
+                      disabled={inviteAllIKB.isPending}
+                      className="flex-1 py-2 rounded-lg text-xs font-semibold bg-accent text-white hover:bg-accent-hover transition-colors disabled:opacity-50"
+                    >
+                      {inviteAllIKB.isPending ? 'Inviting\u2026' : `Yes, invite ${inviteAllPreview.eligible}`}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-baseline justify-between gap-3 mb-2">
+                    <span className="text-sm font-semibold text-text-primary">Invite all of IKB</span>
+                    <span className="text-xs text-text-muted shrink-0">
+                      {inviteAllPreview.eligible} not yet asked
+                    </span>
+                  </div>
+                  <div className="text-xs text-text-muted mb-3">
+                    Skips current members and anyone already invited, accepted or declined.
+                  </div>
+                  <button
+                    onClick={() => setConfirmingInviteAll(true)}
+                    className="w-full py-2 rounded-lg text-xs font-semibold bg-accent text-white hover:bg-accent-hover transition-colors"
+                  >
+                    Invite all {inviteAllPreview.eligible}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Invite by Email */}
         <div className="mb-4">

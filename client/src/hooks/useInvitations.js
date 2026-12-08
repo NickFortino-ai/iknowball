@@ -73,3 +73,32 @@ export function useLeagueInvitations(leagueId) {
     enabled: !!leagueId,
   })
 }
+
+// Platform-admin bulk invite. The preview is a separate GET so the
+// confirmation can name the real number before anything is sent — and so
+// the button can hide itself when there is nobody left to ask.
+//
+// retry: false on purpose. The endpoint answers 403 for anyone who is not
+// both an admin and this league's commissioner, and a 403 is a final
+// answer, not a blip worth retrying.
+export function useInviteAllPreview(leagueId, enabled) {
+  return useQuery({
+    queryKey: ['leagues', leagueId, 'inviteAllPreview'],
+    queryFn: () => api.get(`/leagues/${leagueId}/invitations/all/preview`),
+    enabled: !!leagueId && !!enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+export function useInviteAllIKB() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (leagueId) => api.post(`/leagues/${leagueId}/invitations/all`, {}),
+    onSuccess: (_, leagueId) => {
+      queryClient.invalidateQueries({ queryKey: ['leagues', leagueId, 'invitations'] })
+      queryClient.invalidateQueries({ queryKey: ['leagues', leagueId, 'inviteAllPreview'] })
+    },
+  })
+}

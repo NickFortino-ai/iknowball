@@ -25,6 +25,7 @@ import {
 import {
   sendInvitation,
   getLeagueInvitations,
+  inviteAllUsers,
 } from '../services/invitationService.js'
 import { sendLeagueInviteEmail } from '../services/emailService.js'
 import { createCommissionerReport, listReportsForCommissioner, postReportMessage, markCommissionerReportsRead } from '../services/commissionerReportService.js'
@@ -660,6 +661,30 @@ router.post('/:id/invitations', requireAuth, validate(sendInviteSchema), async (
 router.get('/:id/invitations', requireAuth, async (req, res) => {
   const invitations = await getLeagueInvitations(req.params.id, req.user.id)
   res.json(invitations)
+})
+
+// Platform-admin bulk invite. Declared before any other /:id/invitations/*
+// handler so the literal path wins, and split into preview + send so the
+// confirmation dialog can state the real number before anything is sent.
+//
+// Authorisation is checked inside inviteAllUsers (is_admin AND commissioner
+// of this league), not here, so the preview and the send cannot drift apart.
+router.get('/:id/invitations/all/preview', requireAuth, async (req, res) => {
+  try {
+    const summary = await inviteAllUsers(req.params.id, req.user.id, { dryRun: true })
+    res.json(summary)
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message })
+  }
+})
+
+router.post('/:id/invitations/all', requireAuth, async (req, res) => {
+  try {
+    const summary = await inviteAllUsers(req.params.id, req.user.id)
+    res.json(summary)
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message })
+  }
 })
 
 const emailInviteSchema = z.object({

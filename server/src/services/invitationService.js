@@ -2,6 +2,7 @@ import { supabase } from '../config/supabase.js'
 import { logger } from '../utils/logger.js'
 import { createNotification } from './notificationService.js'
 import { assertLeagueJoinable } from './leagueService.js'
+import { fetchAll } from '../utils/fetchAll.js'
 
 export async function sendInvitation(leagueId, senderId, username) {
   // Verify sender is commissioner
@@ -278,4 +279,189 @@ export async function getLeagueInvitations(leagueId, userId) {
 
   if (error) throw error
   return data || []
+}
+
+/**
+ * Platform-admin bulk invite: ask every IKB user to join one league.
+ *
+ * Gated on BOTH is_admin and being the league's own commissioner, so it is
+ * not a way to blast invites into somebody else's league.
+ *
+ * "Everyone who has not already been asked" is the whole rule, and it is
+ * deliberately generous about what counts as asked: ANY existing
+ * league_invitations row is skipped regardless of status. Pending means the
+ * invite is already sitting there, accepted means they are in, and declined
+ * means they said no — re-asking someone who declined via a bulk button is
+ * spam. (The one-at-a-time invite still upserts over a decline, so a
+ * deliberate re-invite is still possible.)
+ *
+ * That makes the whole thing re-runnable. Press it again after new users
+ * sign up and only the new ones get invited; press it twice in a row and
+ * the second press invites nobody rather than duplicating anything.
+ */
+export async function inviteAllUsers(leagueId, senderId, { dryRun = false } = {}) {
+  const { data: sender } = await supabase
+    .from('users')
+    .select('id, username, is_admin')
+    .eq('id', senderId)
+    .single()
+
+  if (!sender?.is_admin) {
+    const err = new Error('Only an admin can invite all of IKB')
+    err.status = 403
+    throw err
+  }
+
+  const { data: league } = await supabase
+    .from('leagues')
+    .select('id, name, commissioner_id, status, max_members')
+    .eq('id', leagueId)
+    .single()
+
+  if (!league) {
+    const err = new Error('League not found')
+    err.status = 404
+    throw err
+  }
+
+  // Admin rights do not extend to other people's leagues.
+  if (league.commissioner_id !== senderId) {
+    const err = new Error('You can only do this on a league you created')
+    err.status = 403
+    throw err
+  }
+
+  if (league.status === 'completed') {
+    const err = new Error('This league is no longer accepting members')
+    err.status = 400
+    throw err
+  }
+
+  // All three paged. The users table is the one that grows without bound,
+  // and a truncated read here would silently skip whoever fell off the end
+  // — an invite that never arrives and no error to say so.
+  const [users, members, invitations] = await Promise.all([
+    fetchAll(supabase.from('users').select('id').order('id', { ascending: true })),
+    fetchAll(
+      supabase
+        .from('league_members')
+        .select('user_id')
+        .eq('league_id', leagueId)
+        .order('id', { ascending: true }),
+    ),
+    fetchAll(
+      supabase
+        .from('league_invitations')
+        .select('invited_user_id, status')
+        .eq('league_id', leagueId)
+        .order('id', { ascending: true }),
+    ),
+  ])
+
+  const memberIds = new Set((members || []).map((m) => m.user_id))
+  const invitedIds = new Set((invitations || []).map((i) => i.invited_user_id))
+
+  const eligible = (users || [])
+    .map((u) => u.id)
+    .filter((id) => id !== senderId && !memberIds.has(id) && !invitedIds.has(id))
+
+  const summary = {
+    leagueName: league.name,
+    totalUsers: (users || []).length,
+    alreadyMembers: memberIds.size,
+    alreadyInvited: invitedIds.size,
+    eligible: eligible.length,
+    invited: 0,
+  }
+
+  // Preview mode backs the confirmation dialog, so the count the admin
+  // approves is the count that actually gets invited.
+  if (dryRun) return summary
+
+  if (!eligible.length) return summary
+
+  const nowIso = new Date().toISOString()
+  const rows = eligible.map((uid) => ({
+    league_id: leagueId,
+    invited_by: senderId,
+    invited_user_id: uid,
+    status: 'pending',
+    created_at: nowIso,
+  }))
+
+  // Chunked, with a per-row fallback. A single bad row rejects its whole
+  // chunk, and without the fallback that silently drops everyone batched
+  // alongside it.
+  const CHUNK = 100
+  const insertedIds = []
+  for (let i = 0; i < rows.length; i += CHUNK) {
+    const chunk = rows.slice(i, i + CHUNK)
+    const { data, error } = await supabase
+      .from('league_invitations')
+      .upsert(chunk, { onConflict: 'league_id,invited_user_id' })
+      .select('id, invited_user_id')
+
+    if (!error) {
+      insertedIds.push(...(data || []))
+      continue
+    }
+
+    logger.warn({ error, leagueId, chunkStart: i }, 'Bulk invite chunk failed — retrying row by row')
+    for (const row of chunk) {
+      const { data: one, error: oneErr } = await supabase
+        .from('league_invitations')
+        .upsert(row, { onConflict: 'league_id,invited_user_id' })
+        .select('id, invited_user_id')
+        .single()
+      if (oneErr) {
+        logger.error({ err: oneErr, leagueId, userId: row.invited_user_id }, 'Bulk invite row failed')
+      } else if (one) {
+        insertedIds.push(one)
+      }
+    }
+  }
+
+  summary.invited = insertedIds.length
+
+  // Notifications fan out AFTER the response, deliberately.
+  //
+  // createNotification writes a row and then pushes to three transports
+  // (web push, APNs, FCM). At 148 recipients that is ~450 outbound calls,
+  // which would hold the request open long past any sane timeout. The
+  // invitation rows are already committed above and are the source of
+  // truth — they show up under the user's invitations whether or not the
+  // push lands — so the fanout is allowed to be best-effort.
+  //
+  // Bounded concurrency plus jitter rather than Promise.all: a burst of
+  // several hundred push calls has tripped per-second limits here before.
+  const senderName = sender.username || 'An admin'
+  const CONCURRENCY = 4
+  queueMicrotask(async () => {
+    let cursor = 0
+    let sent = 0
+    let failed = 0
+    const worker = async () => {
+      while (cursor < insertedIds.length) {
+        const row = insertedIds[cursor++]
+        try {
+          await createNotification(
+            row.invited_user_id,
+            'league_invitation',
+            `${senderName} invited you to join ${league.name}`,
+            { actorId: senderId, leagueId, invitationId: row.id },
+          )
+          sent++
+        } catch (err) {
+          failed++
+          logger.warn({ err: err.message, userId: row.invited_user_id }, 'Bulk invite notification failed')
+        }
+        await new Promise((r) => setTimeout(r, 40 + Math.random() * 60))
+      }
+    }
+    await Promise.all(Array.from({ length: CONCURRENCY }, worker))
+    logger.info({ leagueId, sent, failed, invited: insertedIds.length }, 'Bulk invite notifications fanned out')
+  })
+
+  logger.info({ leagueId, ...summary }, 'Admin invited all of IKB to a league')
+  return summary
 }
