@@ -494,11 +494,17 @@ export async function getMyPicks(leagueId, userId) {
  * week, once locked).
  */
 export async function getLeaguePicks(leagueId) {
-  const { data } = await supabase
-    .from('td_pass_picks')
-    .select('id, user_id, season, week, qb_player_id, qb_name, team, headshot_url, td_count, scored_at, users(id, username, display_name, avatar_url, avatar_emoji)')
-    .eq('league_id', leagueId)
-    .order('week', { ascending: true })
+  // Paged with an id tiebreaker, same reason as getStandings below: league
+  // -wide across every week, so it grows with members x weeks, and `week`
+  // alone is not a unique sort key to page on.
+  const data = await fetchAll(
+    supabase
+      .from('td_pass_picks')
+      .select('id, user_id, season, week, qb_player_id, qb_name, team, headshot_url, td_count, scored_at, users(id, username, display_name, avatar_url, avatar_emoji)')
+      .eq('league_id', leagueId)
+      .order('week', { ascending: true })
+      .order('id', { ascending: true }),
+  )
   return data || []
 }
 
@@ -621,11 +627,24 @@ export async function submitPick(leagueId, userId, qbPlayerId) {
  * Standings = total accumulated passing TDs across all picks per user.
  */
 export async function getStandings(leagueId, viewerUserId) {
-  const { data: picks } = await supabase
-    .from('td_pass_picks')
-    .select('user_id, week, qb_name, team, headshot_url, td_count')
-    .eq('league_id', leagueId)
-    .order('week', { ascending: true })
+  // Paged. This is the one contest query whose size grows without bound:
+  // it spans every week and every member, so it is members x picks x weeks.
+  // A 20-person league over a full season crosses the 1,000-row cap, and
+  // because the sort is week DESCENDING the rows that fall off are the
+  // EARLIEST ones — season totals would quietly lose early-season
+  // production while the recent weeks still looked right.
+  //
+  // .order('id') is a tiebreaker, not decoration: `week` is not unique, and
+  // Postgres gives no stable order within ties, so without it rows shift
+  // between pages and get skipped or double-counted.
+  const picks = await fetchAll(
+    supabase
+      .from('td_pass_picks')
+      .select('user_id, week, qb_name, team, headshot_url, td_count')
+      .eq('league_id', leagueId)
+      .order('week', { ascending: true })
+      .order('id', { ascending: true }),
+  )
 
   const { week: currentWeek } = await getCurrentNflWeek()
   const lockedTeams = await getLockedTeamSet()

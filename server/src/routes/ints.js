@@ -454,11 +454,24 @@ router.get('/standings', async (req, res) => {
 
   const allMemberIds = members.map((m) => m.user_id)
 
-  const { data: picks } = await supabase
-    .from('ints_picks')
-    .select('user_id, week, player_name, position, team, headshot_url, ints')
-    .eq('league_id', league_id)
-    .order('week', { ascending: false })
+  // Paged. This is the one contest query whose size grows without bound:
+  // it spans every week and every member, so it is members x picks x weeks.
+  // A 20-person league over a full season crosses the 1,000-row cap, and
+  // because the sort is week DESCENDING the rows that fall off are the
+  // EARLIEST ones — season totals would quietly lose early-season
+  // production while the recent weeks still looked right.
+  //
+  // .order('id') is a tiebreaker, not decoration: `week` is not unique, and
+  // Postgres gives no stable order within ties, so without it rows shift
+  // between pages and get skipped or double-counted.
+  const picks = await fetchAll(
+    supabase
+      .from('ints_picks')
+      .select('user_id, week, player_name, position, team, headshot_url, ints')
+      .eq('league_id', league_id)
+      .order('week', { ascending: false })
+      .order('id', { ascending: true }),
+  )
 
   const { week: currentWeek } = await getCurrentNflWeek()
   const lockedTeams = await getLockedTeamSet()
