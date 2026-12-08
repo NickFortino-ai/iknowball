@@ -158,9 +158,14 @@ export default function FantasyStandings({ league, isSalaryCap, championMetric }
                           <Avatar user={s.user} size={p?.bigger ? '2xl' : 'lg'} />
                         </button>
                         <div className="min-w-0 overflow-hidden flex-1">
-                          <div className="font-bold text-sm md:text-base text-text-primary truncate">
-                            {s.user?.display_name || s.user?.username}
-                            {s.clinched && <span className="text-correct font-bold ml-1" title="Clinched playoff spot">*</span>}
+                          {/* Clinch marker LEADS the name and sits outside the
+                              truncating span. Trailing it inside a `truncate`
+                              div meant the ellipsis ate it: a long display name
+                              clipped the badge away entirely, so the users most
+                              worth marking were the ones who lost the mark. */}
+                          <div className="font-bold text-sm md:text-base text-text-primary flex items-center gap-1 min-w-0">
+                            {s.clinched && <span className="text-correct shrink-0" title="Clinched playoff spot">*</span>}
+                            <span className="truncate">{s.user?.display_name || s.user?.username}</span>
                           </div>
                           {p ? (
                             <div className={`text-[10px] uppercase tracking-widest font-bold ${p.text}`}>{p.label}</div>
@@ -249,9 +254,12 @@ export default function FantasyStandings({ league, isSalaryCap, championMetric }
                           <Avatar user={s.user} size={p?.bigger ? 'xl' : 'lg'} />
                         </button>
                         <div className="min-w-0 overflow-hidden flex-1">
-                          <div className="font-bold text-sm text-text-primary truncate">
-                            {s.user?.display_name || s.user?.username}
-                            {s.clinched && <span className="text-correct font-bold ml-1" title="Clinched playoff spot">*</span>}
+                          {/* Same leading marker as the table above, and for
+                              the same reason — this column is a fixed w-44, so
+                              names truncate here even more often. */}
+                          <div className="font-bold text-sm text-text-primary flex items-center gap-1 min-w-0">
+                            {s.clinched && <span className="text-correct shrink-0" title="Clinched playoff spot">*</span>}
+                            <span className="truncate">{s.user?.display_name || s.user?.username}</span>
                           </div>
                           {p ? (
                             <div className={`text-[10px] uppercase tracking-widest font-bold ${p.text}`}>{p.label}</div>
