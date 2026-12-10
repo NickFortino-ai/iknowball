@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { useComments, useAddComment, useDeleteComment, useToggleCommentLike } from '../../hooks/useSocial'
+import { useComments, useAddComment, useDeleteComment, useUpdateComment, useToggleCommentLike } from '../../hooks/useSocial'
 import { useAuth } from '../../hooks/useAuth'
 import { useSearchUsers } from '../../hooks/useInvitations'
 import { toast } from '../ui/Toast'
@@ -18,6 +18,9 @@ export default function PickComments({ pickId, targetType = 'pick', targetId, co
   const [replyingTo, setReplyingTo] = useState(null) // { id, username }
   const [flagMode, setFlagMode] = useState(false)
   const [reportTarget, setReportTarget] = useState(null) // { commentId, userId }
+  // Which of my own comments is open in the inline editor, and its draft.
+  const [editingId, setEditingId] = useState(null)
+  const [editText, setEditText] = useState('')
   // @mention autocomplete, mirroring LeagueThread. The server parses
   // mentions out of the text itself, so this is purely an assist for
   // spelling the username right — a comment typed without it still notifies.
@@ -31,6 +34,7 @@ export default function PickComments({ pickId, targetType = 'pick', targetId, co
   const { data: comments } = useComments(resolvedType, resolvedId)
   const addComment = useAddComment()
   const deleteComment = useDeleteComment()
+  const updateComment = useUpdateComment()
   const toggleLike = useToggleCommentLike()
 
   useEffect(() => {
@@ -102,6 +106,31 @@ export default function PickComments({ pickId, targetType = 'pick', targetId, co
     })
   }
 
+  function startEdit(c) {
+    setEditingId(c.id)
+    setEditText(c.content)
+    setReplyingTo(null)
+  }
+
+  function cancelEdit() {
+    setEditingId(null)
+    setEditText('')
+  }
+
+  async function handleSaveEdit(commentId) {
+    const next = editText.trim()
+    if (!next) return
+    try {
+      await updateComment.mutateAsync({ commentId, content: next, targetType: resolvedType, targetId: resolvedId })
+      cancelEdit()
+    } catch (err) {
+      // Stay in the editor on failure so the draft isn't lost — the content
+      // filter rejects an edit the same way it rejects a new comment, and
+      // throwing the text away would make that a punishment.
+      toast(err.message || 'Failed to save edit', 'error')
+    }
+  }
+
   function renderComment(c, isReply = false) {
     const isOwnComment = c.user_id === currentUserId
     const canFlag = flagMode && !isOwnComment && !c._optimistic
@@ -114,12 +143,51 @@ export default function PickComments({ pickId, targetType = 'pick', targetId, co
       >
         <Avatar user={c.users} size="xs" />
         <div className="min-w-0 flex-1">
+          {editingId === c.id ? (
+            <>
+              <span className="text-sm font-semibold">{c.users?.username}</span>
+              <textarea
+                value={editText}
+                onChange={(e) => setEditText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') { e.preventDefault(); cancelEdit() }
+                  // Cmd/Ctrl+Enter saves, matching the habit a plain Enter
+                  // can't serve here (newlines are legal in a comment).
+                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); handleSaveEdit(c.id) }
+                }}
+                rows={2}
+                maxLength={280}
+                autoFocus
+                className="w-full mt-1 bg-bg-input border border-border rounded-lg px-3 py-2 text-sm text-text-primary focus:outline-none focus:border-accent resize-none"
+              />
+              <div className="flex items-center gap-3 mt-1">
+                <button
+                  onClick={() => handleSaveEdit(c.id)}
+                  disabled={updateComment.isPending || !editText.trim() || editText.trim() === c.content}
+                  className="text-xs font-semibold text-accent hover:text-accent-hover transition-colors disabled:opacity-40"
+                >
+                  {updateComment.isPending ? 'Saving\u2026' : 'Save'}
+                </button>
+                <button
+                  onClick={cancelEdit}
+                  disabled={updateComment.isPending}
+                  className="text-xs text-text-muted hover:text-text-secondary transition-colors disabled:opacity-40"
+                >
+                  Cancel
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
           <div className="whitespace-pre-wrap">
             <span className="text-sm font-semibold">{c.users?.username}</span>{' '}
             <span className="text-sm text-text-secondary">{c.content}</span>
           </div>
           <div className="flex items-center gap-3 mt-0.5">
             <span className="text-xs text-text-muted">{timeAgo(c.created_at)}</span>
+            {/* Marker, not a second timestamp: it says the text changed
+                without turning every typo fix into a dated record. */}
+            {c.edited_at && <span className="text-xs text-text-muted italic">edited</span>}
             {!c._optimistic && !flagMode && (
               <>
                 <button
@@ -147,11 +215,21 @@ export default function PickComments({ pickId, targetType = 'pick', targetId, co
                 >
                   Reply
                 </button>
+                {isOwnComment && (
+                  <button
+                    onClick={() => startEdit(c)}
+                    className="text-xs text-text-muted hover:text-text-secondary transition-colors"
+                  >
+                    Edit
+                  </button>
+                )}
               </>
             )}
           </div>
+            </>
+          )}
         </div>
-        {isOwnComment && !c._optimistic && !flagMode && (
+        {isOwnComment && !c._optimistic && !flagMode && editingId !== c.id && (
           <button
             onClick={() => deleteComment.mutate({ commentId: c.id, targetType: resolvedType, targetId: resolvedId })}
             className="text-text-muted hover:text-incorrect flex-shrink-0 transition-colors text-sm"

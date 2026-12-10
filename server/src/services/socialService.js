@@ -292,7 +292,7 @@ export async function addComment(userId, targetType, targetId, content, parentId
   const { data, error } = await supabase
     .from('comments')
     .insert(insertData)
-    .select('id, content, created_at, user_id, parent_id, users(username, avatar_url, avatar_emoji)')
+    .select('id, content, created_at, edited_at, user_id, parent_id, users(username, avatar_url, avatar_emoji)')
     .single()
 
   if (error) throw error
@@ -414,7 +414,7 @@ export async function getComments(targetType, targetId, requestingUserId = null)
   const comments = await fetchAll(
     supabase
       .from('comments')
-      .select('id, content, created_at, user_id, target_type, target_id, parent_id, users(username, avatar_url, avatar_emoji)')
+      .select('id, content, created_at, edited_at, user_id, target_type, target_id, parent_id, users(username, avatar_url, avatar_emoji)')
       .in('target_type', targetTypes)
       .in('target_id', targetIds)
       .order('created_at', { ascending: true })
@@ -477,6 +477,67 @@ export async function toggleCommentLike(userId, commentId) {
 
   await supabase.from('comment_likes').insert({ comment_id: commentId, user_id: userId })
   return { toggled: 'on' }
+}
+
+export async function updateComment(userId, commentId, content) {
+  const { data: comment } = await supabase
+    .from('comments')
+    .select('id, user_id, content')
+    .eq('id', commentId)
+    .single()
+
+  if (!comment) {
+    const err = new Error('Comment not found')
+    err.status = 404
+    throw err
+  }
+
+  // Authors only. Note this is deliberately stricter than moderation: an
+  // admin can DELETE a reported comment (see admin.js) but nobody can
+  // rewrite someone else's words.
+  if (comment.user_id !== userId) {
+    const err = new Error('You can only edit your own comments')
+    err.status = 403
+    throw err
+  }
+
+  const next = String(content ?? '').trim()
+  if (!next) {
+    const err = new Error('Comment cannot be empty')
+    err.status = 400
+    throw err
+  }
+
+  // Unchanged text is a no-op rather than an error — the Save button is
+  // allowed to be pressed twice — and it must NOT stamp edited_at, or
+  // opening the editor and saving would mark an unmodified comment edited.
+  if (next === comment.content) return comment
+
+  // Same filter the create path runs. Skipping it here would make editing a
+  // way to get blocked language in: post something clean, then edit it.
+  const filterResult = await checkContent(next)
+  if (filterResult.blocked) {
+    const err = new Error('Your comment contains inappropriate language. Please revise and try again.')
+    err.status = 400
+    throw err
+  }
+
+  const { data, error } = await supabase
+    .from('comments')
+    .update({ content: next, edited_at: new Date().toISOString() })
+    .eq('id', commentId)
+    // Re-assert ownership in the WHERE clause, not just the check above, so
+    // the write itself cannot touch another user's row.
+    .eq('user_id', userId)
+    .select('id, content, created_at, edited_at, user_id, target_type, target_id, parent_id, users(username, avatar_url, avatar_emoji)')
+    .single()
+
+  if (error) throw error
+
+  // No notification on purpose. The author is not performing a new action
+  // toward anyone, and re-notifying on every edit would let someone ping a
+  // thread repeatedly by editing.
+  return data
 }
 
 export async function deleteComment(userId, commentId) {

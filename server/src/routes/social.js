@@ -10,6 +10,7 @@ import {
   addComment,
   getComments,
   deleteComment,
+  updateComment,
   toggleCommentLike,
   toggleFeedReaction,
   getFeedReactionsBatch,
@@ -171,6 +172,22 @@ router.get('/league-wins/:winId/comments', requireAuth, async (req, res) => {
 })
 
 // Delete comment (generic — works for any target type)
+// Edit your own comment. Shares commentSchema's 1-280 char bound with the
+// create path, minus parent_id — an edit cannot re-parent a comment, which
+// would move it to a different thread.
+const editCommentSchema = z.object({
+  content: z.string().min(1).max(280),
+})
+
+router.patch('/comments/:commentId', requireAuth, validate(editCommentSchema), async (req, res) => {
+  try {
+    const comment = await updateComment(req.user.id, req.params.commentId, req.validated.content)
+    res.json(comment)
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message })
+  }
+})
+
 router.delete('/comments/:commentId', requireAuth, async (req, res) => {
   await deleteComment(req.user.id, req.params.commentId)
   res.status(204).end()

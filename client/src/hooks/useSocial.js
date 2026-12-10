@@ -79,6 +79,18 @@ export function useToggleCommentLike() {
   })
 }
 
+export function useUpdateComment() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ commentId, content }) =>
+      api.patch(`/social/comments/${commentId}`, { content }),
+    onSuccess: (_data, { targetType, targetId }) => {
+      queryClient.invalidateQueries({ queryKey: ['comments', targetType, targetId] })
+    },
+  })
+}
+
 export function useDeleteComment() {
   const queryClient = useQueryClient()
 
