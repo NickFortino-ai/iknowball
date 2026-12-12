@@ -1,6 +1,6 @@
 import { supabase } from '../config/supabase.js'
 import { logger } from '../utils/logger.js'
-import { fetchESPNScoreboard, matchESPNToGame } from '../services/espnService.js'
+import { fetchESPNScoreboard, findESPNMatchForGame } from '../services/espnService.js'
 import { scoreCompletedGame, scoreParlayLegs } from '../services/scoringService.js'
 import { scoreSurvivorPicks } from '../services/survivorService.js'
 import { scoreLeaguePicks } from '../services/leaguePickService.js'
@@ -134,7 +134,17 @@ async function syncSportLiveScores(sportKey) {
     }, 'MLS sync debug')
   }
   for (const game of games) {
-    const match = allEvents.find((e) => matchESPNToGame(e, game))
+    // Orientation-tolerant: a neutral-site game can be stored with the
+    // opposite home/away to what ESPN reports, and the helper hands back an
+    // event already flipped into OUR row's orientation so the scores and
+    // the derived winner stay attached to the right team.
+    const match = findESPNMatchForGame(allEvents, game)
+    if (match?._sidesSwapped) {
+      logger.info(
+        { gameId: game.id, home: game.home_team, away: game.away_team, sportKey },
+        'ESPN lists this game with home/away reversed (neutral site) — scores oriented to our row',
+      )
+    }
     if (!match) {
       // Only flag games already marked live — upcoming games won't be on ESPN yet
       if (game.status === 'live') {

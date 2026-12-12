@@ -1,7 +1,7 @@
 import { supabase } from '../config/supabase.js'
 import { logger } from '../utils/logger.js'
 import { settleProps } from '../services/propService.js'
-import { fetchESPNScoreboard, matchESPNToGame, fetchFootballBoxAndParticipants } from '../services/espnService.js'
+import { fetchESPNScoreboard, findESPNMatchForGame, fetchFootballBoxAndParticipants } from '../services/espnService.js'
 import { stripAccents } from '../utils/name.js'
 
 // Map prop market_key → actual value from a parsed ESPN football box line.
@@ -155,7 +155,7 @@ export async function settleNCAAFProps() {
     }
   }
   for (const { game } of slice) {
-    const hit = espnEvents.find((e) => e.espnId && matchESPNToGame(e, game))
+    const hit = findESPNMatchForGame(espnEvents.filter((e) => e.espnId), game)
     if (hit) eventIdByGame.set(game.id, hit.espnId)
   }
 

@@ -4,7 +4,7 @@ import { scoreCompletedGame, scoreParlayLegs, trySettleParlay } from '../service
 import { scoreSurvivorPicks } from '../services/survivorService.js'
 import { scoreLeaguePicks } from '../services/leaguePickService.js'
 import { scoreBracketMatchups } from '../services/bracketService.js'
-import { fetchESPNScoreboard, matchESPNToGame } from '../services/espnService.js'
+import { fetchESPNScoreboard, findESPNMatchForGame } from '../services/espnService.js'
 
 function toEasternDateString(utcDateStr) {
   const d = new Date(utcDateStr)
@@ -55,7 +55,7 @@ async function finalizeStuckGames() {
     if (!espnEvents?.length) continue
 
     for (const game of games) {
-      const match = espnEvents.find((e) => matchESPNToGame(e, game))
+      const match = findESPNMatchForGame(espnEvents, game)
       if (!match || match.state !== 'post') continue
 
       // ESPN confirms game is final — determine winner

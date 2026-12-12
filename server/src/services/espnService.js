@@ -143,9 +143,7 @@ export async function fetchESPNScoreboard(sportKey, date = null) {
  * row (or vice-versa) when both events were returned by the same scoreboard
  * fetch, finalizing parlay legs based on the wrong result.
  */
-export function matchESPNToGame(espnEvent, game) {
-  const teamsOk = teamsMatch(espnEvent.homeTeam, game.home_team) && teamsMatch(espnEvent.awayTeam, game.away_team)
-  if (!teamsOk) return false
+function startsCloseEnough(espnEvent, game) {
   // If either side lacks a start time, fall back to team-only match.
   if (!espnEvent.startsAt || !game.starts_at) return true
   const diffMs = Math.abs(new Date(espnEvent.startsAt).getTime() - new Date(game.starts_at).getTime())
@@ -153,6 +151,85 @@ export function matchESPNToGame(espnEvent, game) {
   // while excluding the second game of a doubleheader, which is typically
   // 5+ hours after the first.
   return diffMs < 4 * 60 * 60 * 1000
+}
+
+export function matchESPNToGame(espnEvent, game) {
+  const teamsOk = teamsMatch(espnEvent.homeTeam, game.home_team) && teamsMatch(espnEvent.awayTeam, game.away_team)
+  if (!teamsOk) return false
+  return startsCloseEnough(espnEvent, game)
+}
+
+// Same two teams, but with the sides reversed from how we store them.
+function matchESPNToGameSwapped(espnEvent, game) {
+  const teamsOk = teamsMatch(espnEvent.homeTeam, game.away_team) && teamsMatch(espnEvent.awayTeam, game.home_team)
+  if (!teamsOk) return false
+  return startsCloseEnough(espnEvent, game)
+}
+
+// Every field that depends on which side a team is on, flipped together.
+//
+// This exists as one function on purpose. The fields are easy to flip
+// individually and catastrophic to flip incompletely: homeScore/awayScore
+// drive live_home_score/live_away_score AND the derived `winner`, which
+// settles survivor picks, bracket matchups, league picks and parlay legs.
+// Reversing the labels without reversing the scores is strictly worse than
+// not matching at all — it would settle the wrong team as the winner, with
+// no error anywhere.
+export function swapESPNEventSides(espnEvent) {
+  return {
+    ...espnEvent,
+    homeTeam: espnEvent.awayTeam,
+    awayTeam: espnEvent.homeTeam,
+    homeAbbrev: espnEvent.awayAbbrev,
+    awayAbbrev: espnEvent.homeAbbrev,
+    homeScore: espnEvent.awayScore,
+    awayScore: espnEvent.homeScore,
+    homeWinner: espnEvent.awayWinner,
+    awayWinner: espnEvent.homeWinner,
+    // Marker so callers can log that the sources disagreed. Nothing
+    // branches on it; period, clock, state, startsAt and espnId are
+    // side-independent and pass through untouched.
+    _sidesSwapped: true,
+  }
+}
+
+/**
+ * Find the ESPN event for one of our games, tolerating a home/away
+ * disagreement between sources.
+ *
+ * WHY: on a NEUTRAL-SITE game the "home" team is a nominal designation and
+ * the odds feed and ESPN can pick opposite sides. Army vs Navy on
+ * 2026-12-12 was stored as Army @ Navy from the odds feed and reported as
+ * Navy @ Army by ESPN. A strict orientation match found nothing, so the row
+ * flipped to 'live' at kickoff and then sat there with null scores, a null
+ * period and a null clock for two hours — and would never have finalized
+ * from this path, leaving the survivor picks riding on it unsettled.
+ *
+ * Exact orientation always wins. The swapped pass only runs when nothing
+ * matched exactly, and only accepts a UNIQUE candidate, so a split
+ * doubleheader where the teams genuinely trade home and away can never
+ * silently bind to the wrong game. Candidates are de-duplicated first
+ * because callers merge the dated and default scoreboards, which means the
+ * same event usually appears twice.
+ */
+export function findESPNMatchForGame(espnEvents, game) {
+  const events = espnEvents || []
+
+  const exact = events.find((e) => matchESPNToGame(e, game))
+  if (exact) return exact
+
+  const seen = new Set()
+  const swapped = []
+  for (const e of events) {
+    if (!matchESPNToGameSwapped(e, game)) continue
+    const key = e.espnId || `${e.homeTeam}|${e.awayTeam}|${e.startsAt}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    swapped.push(e)
+  }
+  if (swapped.length === 1) return swapESPNEventSides(swapped[0])
+
+  return null
 }
 
 // Team abbreviations for ESPN roster API
