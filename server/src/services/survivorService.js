@@ -962,6 +962,44 @@ export async function scoreSurvivorPicks(gameId, winner) {
   })
   if (!picks.length) return
 
+  // The game's CURRENT sides, to resolve each pick by team NAME.
+  //
+  // survivor_picks.picked_team stores a POSITION ('home' / 'away'), not a
+  // team. That is only meaningful relative to the games row as it stood
+  // when the pick was made — and on a NEUTRAL-SITE game the odds feed can
+  // later swap which side it calls home. When it does, every stored pick
+  // silently starts pointing at the opposing team, and this scorer settles
+  // all of them backwards with nothing logged.
+  //
+  // That happened on Army vs Navy at MetLife on 2026-12-12 (a neutral site,
+  // 127th meeting). Three picks were stored against Army-as-home; the row
+  // later flipped to Army-as-away. Army won, and the pool eliminated the
+  // one user who picked Army while advancing the two who picked Navy.
+  //
+  // team_name is the durable record of what the user actually chose, so it
+  // wins whenever it still matches one of the two sides. picked_team stays
+  // as the fallback for rows with no team_name.
+  const { data: gameRow } = await supabase
+    .from('games')
+    .select('home_team, away_team')
+    .eq('id', gameId)
+    .single()
+
+  const sideOf = (pick) => {
+    const name = pick.team_name
+    if (name && gameRow) {
+      if (name === gameRow.home_team) return 'home'
+      if (name === gameRow.away_team) return 'away'
+      // A name matching neither side means the row was rewritten more
+      // deeply than a swap. Fall through rather than guess.
+      logger.warn(
+        { gameId, pickId: pick.id, teamName: name, home: gameRow.home_team, away: gameRow.away_team },
+        'Survivor pick team_name matches neither side of its game — falling back to stored position',
+      )
+    }
+    return pick.picked_team
+  }
+
   // Collect deferred notifications — we send them AFTER checkSurvivorWinner
   // so that if all users are eliminated and revived, we don't send false
   // elimination notifications.
@@ -1000,7 +1038,14 @@ export async function scoreSurvivorPicks(gameId, winner) {
       continue
     }
 
-    const survived = pick.picked_team === winner
+    const pickedSide = sideOf(pick)
+    if (pickedSide !== pick.picked_team) {
+      logger.warn(
+        { gameId, pickId: pick.id, userId: pick.user_id, stored: pick.picked_team, resolved: pickedSide, teamName: pick.team_name },
+        'Game sides swapped since this pick was made — scoring by team name, not stored position',
+      )
+    }
+    const survived = pickedSide === winner
 
     await supabase
       .from('survivor_picks')
