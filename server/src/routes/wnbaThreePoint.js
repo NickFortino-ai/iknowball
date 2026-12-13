@@ -4,6 +4,7 @@ import { supabase } from '../config/supabase.js'
 import { getWNBAPlayerPool, buildWnbaGameStateByTeam, getAllWnbaPlayers } from '../services/wnbaThreePointService.js'
 import { leagueEndSportsDay } from '../utils/sportsDay.js'
 import { logger } from '../utils/logger.js'
+import { fetchAll } from '../utils/fetchAll.js'
 
 const router = Router()
 router.use(requireAuth)
@@ -219,11 +220,28 @@ router.get('/standings', async (req, res) => {
 
   const allMemberIds = members.map((m) => m.user_id)
 
-  const { data: picks } = await supabase
-    .from('wnba_three_point_picks')
-    .select('user_id, player_name, team, headshot_url, made_threes, game_date, espn_player_id')
-    .eq('league_id', league_id)
-    .order('game_date', { ascending: false })
+  // Paged. This is the only query in the contest with no upper bound: it
+  // spans every member and every game date, so it grows all season. The
+  // league "Shooters Shoot" crossed 1,000 rows and the standings silently
+  // lost the overflow — and because the sort is game_date DESCENDING, the
+  // rows that fell off were the EARLIEST ones.
+  //
+  // That makes a season total go DOWN as the season goes on. Every player's
+  // count was understated (daluzosaurus showed 393 against a true 422) and
+  // the LEADERBOARD ORDER was wrong, because the undercount differs per
+  // player. It looks like a stat correction, not a bug.
+  //
+  // .order('id') is the tiebreaker that makes paging safe: game_date is not
+  // unique, and without a unique final sort key rows shift between pages and
+  // get skipped or double-counted.
+  const picks = await fetchAll(
+    supabase
+      .from('wnba_three_point_picks')
+      .select('user_id, player_name, team, headshot_url, made_threes, game_date, espn_player_id')
+      .eq('league_id', league_id)
+      .order('game_date', { ascending: false })
+      .order('id', { ascending: true }),
+  )
 
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' })
   const stateByTeam = await buildWnbaGameStateByTeam(today)
