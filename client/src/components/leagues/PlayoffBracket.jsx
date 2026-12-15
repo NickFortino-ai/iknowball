@@ -9,6 +9,24 @@ const ROUND_LABELS = {
   8: { 1: 'Quarterfinals', 2: 'Semifinals', 3: 'Championship' },
 }
 
+// Consolation games labelled by what each one DECIDES, keyed on
+// bracket_position to match BRACKET_DEFS on the server.
+//
+// These used to be labelled off the round index, which was wrong twice
+// over: it printed "Consolation R2" — an internal index with no meaning to
+// a player — and in an 8-team bracket it called BOTH round-3 consolation
+// games "3rd Place", because the 5th-place game (bp 11) shares that round
+// with the real one (bp 10).
+//
+// 6-team: bp5 is the two wild-card losers, and nothing advances out of it
+// (the server's `winners` map has no entry for 5), so it decides 5th.
+// bp7 takes the two semifinal losers and decides 3rd.
+const CONSOLATION_LABELS = {
+  4: { 4: '3rd Place' },
+  6: { 5: '5th Place', 7: '3rd Place' },
+  8: { 7: 'Consolation Semifinal', 8: 'Consolation Semifinal', 10: '3rd Place', 11: '5th Place' },
+}
+
 function BracketMatchup({ matchup, myId }) {
   if (!matchup) return null
 
@@ -83,6 +101,7 @@ export default function PlayoffBracket({ leagueId }) {
 
   const { matchups, playoff_teams } = data
   const labels = ROUND_LABELS[playoff_teams] || {}
+  const consolLabels = CONSOLATION_LABELS[playoff_teams] || {}
 
   // Separate main bracket and consolation
   const mainMatchups = matchups.filter(m => !m.is_consolation)
@@ -110,11 +129,11 @@ export default function PlayoffBracket({ leagueId }) {
         <div className="overflow-x-auto">
           <div className="flex gap-6 min-w-max pb-2">
             {rounds.map((round) => (
-              <div key={round} className="flex-shrink-0" style={{ width: `${Math.max(200, 240 - round * 20)}px` }}>
-                <div className="text-xs font-semibold text-accent mb-2 text-center">
+              <div key={round} className="flex-shrink-0 flex flex-col" style={{ width: `${Math.max(200, 240 - round * 20)}px` }}>
+                <div className="text-xs font-semibold text-accent mb-2 text-center shrink-0">
                   {labels[round] || `Round ${round}`}
                 </div>
-                <div className="space-y-3 flex flex-col justify-around h-full">
+                <div className="flex-1 flex flex-col justify-around gap-3">
                   {mainByRound[round].map((m) => (
                     <BracketMatchup key={m.id} matchup={m} myId={profile?.id} />
                   ))}
@@ -133,12 +152,14 @@ export default function PlayoffBracket({ leagueId }) {
             <div className="flex gap-6 min-w-max pb-2">
               {Object.keys(consolByRound).map(Number).sort((a, b) => a - b).map((round) => (
                 <div key={round} className="flex-shrink-0 w-[220px]">
-                  <div className="text-xs font-semibold text-text-muted mb-2 text-center">
-                    {round === Math.max(...Object.keys(consolByRound).map(Number)) ? '3rd Place' : `Consolation R${round}`}
-                  </div>
                   <div className="space-y-3">
                     {consolByRound[round].map((m) => (
-                      <BracketMatchup key={m.id} matchup={m} myId={profile?.id} />
+                      <div key={m.id}>
+                        <div className="text-xs font-semibold text-text-muted mb-2 text-center">
+                          {consolLabels[m.bracket_position] || `Round ${round}`}
+                        </div>
+                        <BracketMatchup matchup={m} myId={profile?.id} />
+                      </div>
                     ))}
                   </div>
                 </div>
