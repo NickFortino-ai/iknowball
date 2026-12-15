@@ -267,24 +267,25 @@ router.get('/playoff-bracket', async (req, res) => {
 
   // W-L records, same shape /matchup-live already sends.
   //
-  // The all-matchups list has rendered user.record since it was built, but
-  // only matchup-live populated it — so the record appeared on the current
-  // week and vanished the moment you looked at any other one, which reads as
-  // a bug rather than as a missing field.
+  // NO week cap here. This block was copied from /matchup-live, which caps at
+  // the week being viewed and has a `w` in scope for it. This route has no
+  // week at all — a bracket is the whole season at once — so the copied
+  // `.lte('week', w)` referenced an undefined identifier and threw
+  // ReferenceError on EVERY call, from da5c745f until the first league
+  // actually reached its playoffs. The symptom was not a broken record: the
+  // route 500'd, the client saw no data, and the Bracket tab read
+  // "Playoff bracket not yet generated" on a bracket that was fully built.
   //
-  // week <= w, not every completed matchup. On a finished week the record
-  // then includes the result shown beside it, and on a week still in play
-  // nothing is completed yet so it is the record each side brought in. Both
-  // are what you would expect from the row you are looking at.
+  // The right record for a bracket row is the full regular season, which is
+  // every completed matchup, so there is nothing to cap by.
   //
-  // round IS NULL keeps the playoff bracket out of a regular-season record.
+  // round IS NULL keeps the playoff bracket itself out of a regular-season record.
   const { data: completed } = await supabase
     .from('fantasy_matchups')
     .select('home_user_id, away_user_id, home_points, away_points')
     .eq('league_id', league_id)
     .eq('status', 'completed')
     .is('round', null)
-    .lte('week', w)
   const recordMap = {}
   for (const cm of completed || []) {
     if (!recordMap[cm.home_user_id]) recordMap[cm.home_user_id] = { wins: 0, losses: 0 }
