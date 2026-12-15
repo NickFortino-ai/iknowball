@@ -1040,8 +1040,12 @@ export default function FantasyMatchup({ league, fantasySettings }) {
         </div>
       )}
 
-      {/* Matchup cards */}
-      {isLoading ? (
+      {/* Matchup cards.
+          matchupView === 'bracket' renders nothing here — the bracket is its
+          own view below. Without this guard the chain fell through to the
+          'all' branch, so Bracket showed the full matchup list AND the
+          bracket stacked under it. */}
+      {matchupView === 'bracket' ? null : isLoading ? (
         <div className="space-y-3"><SkeletonCard /><SkeletonCard /></div>
       ) : !sorted.length ? (
         <div className="text-center py-8 text-sm text-text-muted">Matchups will be generated automatically once the draft is complete.</div>
