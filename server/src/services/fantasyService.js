@@ -9089,6 +9089,29 @@ export async function generatePlayoffBracket(leagueId) {
   // Send clinched/missed notifications
   const allUserIds = Object.values(userStats).map(s => s.user_id)
   const playoffUserIds = new Set(seeds.map(s => s.user_id))
+
+  // Stamp the clinch for everyone who made it.
+  //
+  // checkAndMarkClinch only fires for a team MATHEMATICALLY safe with weeks
+  // still to play, so a team that clinched on the final week never got a
+  // stamp — and the green asterisk in the standings reads fantasy_clinched_at.
+  // The result was a finished regular season where only the early clinchers
+  // were marked (JMI: 3 of 6). By the time we are here the field is settled,
+  // so every seed has clinched by definition.
+  //
+  // .is(null) keeps an earlier, truer stamp — this is a backstop for the
+  // teams checkAndMarkClinch could not reach, not a re-stamp of the season.
+  try {
+    await supabase
+      .from('league_members')
+      .update({ fantasy_clinched_at: new Date().toISOString() })
+      .eq('league_id', leagueId)
+      .in('user_id', [...playoffUserIds])
+      .is('fantasy_clinched_at', null)
+  } catch (err) {
+    logger.error({ err, leagueId }, 'Failed to stamp playoff clinch on bracket generation')
+  }
+
   try {
     const { createNotification } = await import('./notificationService.js')
 
