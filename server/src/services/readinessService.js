@@ -1020,8 +1020,7 @@ async function computeFantasyReadiness(leagues, userId, result) {
   // whose season ended three weeks ago is asking for a move that changes
   // nothing and that the roster lock would refuse anyway.
   //
-  // Mirrors computeSurvivorReadiness, which has reported elimination as
-  // 'ready' since survivor shipped. Salary cap never carries the stamp.
+  // Salary cap never carries the stamp, so it is unaffected.
   const { data: fantasyMembers } = await supabase
     .from('league_members')
     .select('league_id, fantasy_eliminated_at')
@@ -1085,10 +1084,11 @@ async function computeFantasyReadiness(leagues, userId, result) {
     const s = settingsByLeague[l.id]
     // No settings row at all → can't verify, leave null
     if (!s) continue
-    if (eliminatedLeagueIds.has(l.id)) {
-      set(result, l.id, 'ready', 'Your season is over — no action needed')
-      continue
-    }
+    // No flag at all, not a green one. A green check still draws the eye and
+    // still says "there is a state here worth reporting" — for a season that
+    // ended there is nothing to report either way. Survivor reports
+    // elimination as 'ready'; Nick's call is that fantasy shows nothing.
+    if (eliminatedLeagueIds.has(l.id)) continue
     // If all NFL games for this week are final, suppress the clip
     const weekKey = s.current_week && s.season ? `${s.season}-${s.current_week}` : null
     if (weekKey && weekDoneCache[weekKey]) continue
