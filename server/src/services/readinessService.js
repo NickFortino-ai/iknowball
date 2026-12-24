@@ -1009,6 +1009,28 @@ async function computeFantasyReadiness(leagues, userId, result) {
     .in('league_id', leagueIds)
     .eq('user_id', userId)
 
+  // Eliminated managers have nothing left to set. `fantasy_eliminated_at` is
+  // stamped only once a manager has no downstream matchup at all — missing
+  // the playoffs outright (generatePlayoffBracket) or losing a bracket game
+  // with no consolation slot to fall into (advancePlayoffRound) — so it is
+  // exactly the "no more matchups" signal, consolation included.
+  //
+  // Readiness is a call to ACTION, the same principle that already excludes
+  // kickoff-locked players below. A red "3/9 starting slots filled" on a team
+  // whose season ended three weeks ago is asking for a move that changes
+  // nothing and that the roster lock would refuse anyway.
+  //
+  // Mirrors computeSurvivorReadiness, which has reported elimination as
+  // 'ready' since survivor shipped. Salary cap never carries the stamp.
+  const { data: fantasyMembers } = await supabase
+    .from('league_members')
+    .select('league_id, fantasy_eliminated_at')
+    .in('league_id', leagueIds)
+    .eq('user_id', userId)
+  const eliminatedLeagueIds = new Set(
+    (fantasyMembers || []).filter((m) => m.fantasy_eliminated_at).map((m) => m.league_id)
+  )
+
   // Kickoff locks. Readiness is a call to ACTION, so it must only speak to
   // players the manager can still do something about. Before this, a starter
   // whose game had already been played still drove the flag red -- Kyler
@@ -1063,6 +1085,10 @@ async function computeFantasyReadiness(leagues, userId, result) {
     const s = settingsByLeague[l.id]
     // No settings row at all → can't verify, leave null
     if (!s) continue
+    if (eliminatedLeagueIds.has(l.id)) {
+      set(result, l.id, 'ready', 'Your season is over — no action needed')
+      continue
+    }
     // If all NFL games for this week are final, suppress the clip
     const weekKey = s.current_week && s.season ? `${s.season}-${s.current_week}` : null
     if (weekKey && weekDoneCache[weekKey]) continue
