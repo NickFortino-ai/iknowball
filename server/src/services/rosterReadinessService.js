@@ -93,6 +93,20 @@ async function checkSalaryCap(league, userId, fantasySettings) {
 async function checkTraditionalFantasy(league, userId, fantasySettings) {
   const week = fantasySettings?.current_week || 1
   const season = fantasySettings?.season || new Date().getFullYear()
+
+  // A manager whose season is over has no matchup to set a lineup for, so
+  // there is nothing to nudge about. `fantasy_eliminated_at` is stamped only
+  // when no downstream bracket slot remains — consolation included — and the
+  // same column hard-locks their roster against add/drop/waivers/trades, so
+  // the reminder would be asking for a move the server then refuses.
+  const { data: membership } = await supabase
+    .from('league_members')
+    .select('fantasy_eliminated_at')
+    .eq('league_id', league.id)
+    .eq('user_id', userId)
+    .maybeSingle()
+  if (membership?.fantasy_eliminated_at) return READY()
+
   const firstGameAt = await earliestNflGameForWeek(season, week)
   if (!firstGameAt) return READY()
   const periodKey = `${league.id}:fantasy:${season}-W${week}`
