@@ -26,6 +26,26 @@ export function contestFullSeasonBonus(rank, memberCount) {
   const ratio = CONTEST_BONUS_RATIOS[rank]
   if (!ratio) return 0
   const n = Math.max(1, memberCount || 1)
+
+  // LAST PLACE NEVER COLLECTS A PODIUM BONUS.
+  //
+  // The ladder pays ranks 1-3 on the assumption that finishing 3rd means
+  // beating somebody. In a 3-member league it doesn't — every finisher is on
+  // the podium — so the bonus became a participation award that swamped the
+  // position points, which are zero-sum by construction (n+1-2r sums to 0 over
+  // the field). A 3-member NBA DFS league advertised +22 / +8 / +2: last place
+  // paid POSITIVE for finishing last. Two members was starker, +20 for losing
+  // a head-to-head.
+  //
+  // `rank >= n` changes nothing at n >= 4, where rank 4+ already returns 0 for
+  // want of a ratio. It only bites at n <= 3, and there it reproduces exactly
+  // what the three completed small leagues were actually paid under the old
+  // winner-only ladder (+12/0/-2, +11/-1, +19/-1) — so the league history stays
+  // continuous across the change.
+  //
+  // It also stops a one-member league paying its "winner" 51 points.
+  if (rank >= n) return 0
+
   return Math.round((50 + n) * ratio)
 }
 
