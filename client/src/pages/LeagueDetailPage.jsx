@@ -439,7 +439,12 @@ const CONTEST_BONUS_RATIOS = { 1: 1, 2: 0.4, 3: 0.2 }
 function contestFullSeasonBonusClient(rank, n) {
   const ratio = CONTEST_BONUS_RATIOS[rank]
   if (!ratio) return 0
-  return Math.round((50 + Math.max(1, n || 1)) * ratio)
+  const size = Math.max(1, n || 1)
+  // Mirrors the `rank >= n` guard in contestFullSeasonBonus — last place never
+  // collects a podium bonus. Without it this table advertises a prize the
+  // server will not pay (a 3-member league rendered "3rd +2").
+  if (rank >= size) return 0
+  return Math.round((50 + size) * ratio)
 }
 
 // Every format that prorates its bonus across a season. Bracket is NOT one of
