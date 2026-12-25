@@ -9685,6 +9685,73 @@ export async function scoreFantasyMatchupsWeek(week, season) {
           ignoreDuplicates: weekIsDone,
         })
     }
+
+    // PRUNE players who have LEFT the roster since the last snapshot.
+    //
+    // The upsert above only ever adds and updates, so this table was
+    // append-only within a week: a player traded, dropped or waived away
+    // mid-week kept his row AND his old slot forever. The row he was
+    // replaced by lands in the same slot, the past-week matchup view renders
+    // one player per slot, and it picked the ghost — so a manager saw a
+    // player he no longer owned, in place of the one who actually started.
+    //
+    // Reported as a trade bug: two Friends League managers swapped Kittle
+    // for Walker mid-week 15 and the matchup screen then showed BOTH players
+    // on BOTH sides. The trade only made it legible — streaming a D/ST or
+    // kicker does the same thing, which is why defx2 and kx2 dominate the
+    // 130 affected manager-weeks.
+    //
+    // Scores were never affected: section 4 below reads rosterRows, the live
+    // roster, exactly as it did for the ignoreDuplicates bug this block
+    // already documents. Week 15 settled 154.64-139.28, which is both totals
+    // with the ghost excluded.
+    //
+    // Gated on the same freeze as the upsert. Once the week's games are done
+    // its lineup is history and a re-score months later must not rewrite it
+    // against today's roster — that would silently delete the record of
+    // someone who really did start.
+    //
+    // Only prunes managers who HAVE roster rows in this run. A user missing
+    // from rosterRows is absent data, not an empty team, and must not have
+    // their week erased.
+    if (!weekIsDone) {
+      const keepByOwner = new Map()
+      for (const r of rosterRows) {
+        const key = `${r.league_id}|${r.user_id}`
+        if (!keepByOwner.has(key)) keepByOwner.set(key, new Set())
+        keepByOwner.get(key).add(r.player_id)
+      }
+      // fetchAll + explicit order: same 1000-row cap that bites section 3.
+      const existingHistory = await fetchAll(
+        supabase
+          .from('fantasy_lineup_history')
+          .select('id, league_id, user_id, player_id')
+          .in('league_id', leagueIds)
+          .in('user_id', userIds)
+          .eq('week', week)
+          .eq('season', season)
+          .order('id')
+      )
+      const staleIds = (existingHistory || [])
+        .filter((h) => {
+          const owned = keepByOwner.get(`${h.league_id}|${h.user_id}`)
+          return owned && !owned.has(h.player_id)
+        })
+        .map((h) => h.id)
+      for (let i = 0; i < staleIds.length; i += CHUNK) {
+        const { error: pruneErr } = await supabase
+          .from('fantasy_lineup_history')
+          .delete()
+          .in('id', staleIds.slice(i, i + CHUNK))
+        if (pruneErr) {
+          logger.error({ err: pruneErr, week, season }, 'Failed to prune stale lineup history rows')
+          break
+        }
+      }
+      if (staleIds.length) {
+        logger.info({ week, season, pruned: staleIds.length }, 'Pruned lineup history rows for departed players')
+      }
+    }
   }
 
   // 4. Fetch stats for all rostered starting players
