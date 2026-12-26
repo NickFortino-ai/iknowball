@@ -4828,6 +4828,38 @@ export async function setFantasyLineup(leagueId, userId, slotAssignments) {
     throw err
   }
 
+  // ACTIVE-ROSTER capacity — everything that is not IR.
+  //
+  // Starter slots and IR are capped above; this was not capped at all, which
+  // is why a lineup save could do what addDropPlayer, submitWaiverClaim and
+  // resolveIneligibleIr all refuse: put a manager over his roster limit.
+  //
+  // It binds on exactly one move, taking a player OFF IR. IR is excluded from
+  // the cap (that is the whole point of the slot), so a player leaving it is
+  // the only lineup change that grows the active roster — every other move
+  // shuffles players already counted. resolveIneligibleIr has always demanded
+  // a drop for this and says so ("must come off IR, but your roster is full");
+  // reaching the same state through the lineup sheet simply bypassed it.
+  //
+  // `activeAfter > activeBefore` means a roster ALREADY over cap can still
+  // save its lineup. A hard ceiling would brick those teams completely — they
+  // could not even bench someone to get back under — so only moves that make
+  // it worse are refused.
+  const activeCap = Object.entries(lineupSettings?.roster_slots || {})
+    .filter(([k]) => k !== 'ir')
+    .reduce((sum, [, v]) => sum + (Number(v) || 0), 0)
+  if (activeCap > 0) {
+    const activeBefore = roster.filter((r) => r.slot !== 'ir').length
+    const activeAfter = Object.values(newSlotByPlayer).filter((slot) => slot !== 'ir').length
+    if (activeAfter > activeCap && activeAfter > activeBefore) {
+      const err = new Error(
+        `Your roster is full at ${activeCap} players — drop someone before taking a player off IR.`,
+      )
+      err.status = 400
+      throw err
+    }
+  }
+
   // 6. Persist — one update per row that changed
   let updated = 0
   for (const r of roster) {
