@@ -5317,7 +5317,7 @@ async function assertNoIneligibleIR(leagueId, userId) {
  * Deliberately does NOT call assertNoIneligibleIR: this is the operation that
  * resolves that state.
  */
-export async function resolveIneligibleIr(leagueId, userId, dropPlayerId = null) {
+export async function resolveIneligibleIr(leagueId, userId, dropPlayerId = null, activatePlayerId = null) {
   const settings = await getFantasySettings(leagueId)
   if (!settings) {
     const err = new Error('League settings not found')
@@ -5331,10 +5331,29 @@ export async function resolveIneligibleIr(leagueId, userId, dropPlayerId = null)
     .eq('league_id', leagueId)
     .eq('user_id', userId)
 
-  const ineligible = (roster || []).filter(
-    (r) => r.slot === 'ir' && !isIrEligible(r.nfl_players?.injury_status),
-  )
-  if (!ineligible.length) return { moved: [], dropped: null }
+  // Two callers, one body.
+  //
+  // The Clear IR banner passes nothing and means "every healed player",
+  // because an ineligible player blocks the manager's whole transaction
+  // menu until he moves. The lineup sheet names ONE player and means him
+  // specifically — and he may be perfectly IR-eligible, a manager simply
+  // wanting a still-Out player on his bench. That case had no route to a
+  // drop prompt at all: the banner never appears for an eligible player, so
+  // the sheet just withheld the move and said nothing.
+  const onIr = (roster || []).filter((r) => r.slot === 'ir')
+  let targets
+  if (activatePlayerId) {
+    const row = onIr.find((r) => r.player_id === activatePlayerId)
+    if (!row) {
+      const err = new Error('That player is not on your IR')
+      err.status = 400
+      throw err
+    }
+    targets = [row]
+  } else {
+    targets = onIr.filter((r) => !isIrEligible(r.nfl_players?.injury_status))
+  }
+  if (!targets.length) return { moved: [], dropped: null }
 
   // Active-roster cap excludes IR, which is the whole point of the slot — so
   // every player coming off IR adds one to the active count.
@@ -5343,10 +5362,10 @@ export async function resolveIneligibleIr(leagueId, userId, dropPlayerId = null)
     .filter(([k]) => k !== 'ir')
     .reduce((sum, [, v]) => sum + (Number(v) || 0), 0)
   const activeNow = (roster || []).filter((r) => r.slot !== 'ir').length
-  const activeAfter = activeNow + ineligible.length
+  const activeAfter = activeNow + targets.length
 
   if (activeAfter > cap && !dropPlayerId) {
-    const names = ineligible.map((r) => r.nfl_players?.full_name || 'A player')
+    const names = targets.map((r) => r.nfl_players?.full_name || 'A player')
     const err = new Error(
       `${names.join(' and ')} must come off IR, but your roster is full. Choose a player to drop.`,
     )
@@ -5394,7 +5413,7 @@ export async function resolveIneligibleIr(leagueId, userId, dropPlayerId = null)
 
   // Everything still on IR and ineligible moves to the bench. The dropped
   // player is already gone, so he's skipped.
-  const toMove = ineligible.filter((r) => r.player_id !== dropPlayerId)
+  const toMove = targets.filter((r) => r.player_id !== dropPlayerId)
   for (const row of toMove) {
     await supabase.from('fantasy_rosters').update({ slot: 'bench' }).eq('id', row.id)
   }

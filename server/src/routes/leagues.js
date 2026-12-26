@@ -2053,7 +2053,14 @@ router.post('/:id/fantasy/rosters/:userId/lineup', requireAuth, async (req, res)
 // who must come off IR, and the client prompts for the drop.
 router.post('/:id/fantasy/resolve-ir', requireAuth, async (req, res) => {
   try {
-    const result = await resolveIneligibleIr(req.params.id, req.user.id, req.body?.drop_player_id || null)
+    // activate_player_id names ONE player on IR to move to the bench. Omitted,
+    // the call clears every healed player — what the Clear IR banner wants.
+    const result = await resolveIneligibleIr(
+      req.params.id,
+      req.user.id,
+      req.body?.drop_player_id || null,
+      req.body?.activate_player_id || null,
+    )
     res.json(result)
   } catch (err) {
     res.status(err.status || 500).json({
