@@ -183,11 +183,22 @@ export function buildMoveOptions({ anchor, roster, starterSlots, benchLimit, irL
     // movable() still applies, so a kickoff-locked starter is still refused.
     // That is a scoring-integrity rule, not a capacity one — his points are
     // already counted and benching him would remove them.
+    //
+    // ONE EXCEPTION: coming off IR. Benching a STARTER rearranges players who
+    // are already on the active roster, so the roster cannot grow. Leaving IR
+    // does grow it — IR sits outside the cap, which is the point of the slot
+    // — so an overflow there is a genuine extra player, not a rearrangement,
+    // and resolveIneligibleIr already requires a drop for exactly that. The
+    // server now refuses it too; this keeps the sheet from offering a move
+    // that would come back as an error.
     const benchOccupied = rows.filter(
       (r) => r.slot === BENCH && r.player_id !== player.player_id,
     ).length
     const benchIsFull = benchOccupied >= Math.max(Number(benchLimit || 0), 0)
-    if (player.slot !== BENCH && benchIsFull && movable(player, BENCH)) {
+    const activeCap = (starterSlots?.length || 0) + Math.max(Number(benchLimit || 0), 0)
+    const activeAfter = rows.filter((r) => r.slot !== IR).length + (player.slot === IR ? 1 : 0)
+    const wouldOverfillRoster = activeAfter > activeCap
+    if (player.slot !== BENCH && benchIsFull && movable(player, BENCH) && !wouldOverfillRoster) {
       options.push({
         key: `${BENCH}#overflow`,
         kind: 'move',
