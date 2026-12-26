@@ -156,6 +156,49 @@ export function buildMoveOptions({ anchor, roster, starterSlots, benchLimit, irL
         occupantTo,
       })
     }
+
+    // BENCHING WITH A FULL BENCH.
+    //
+    // Every bench spot being occupied used to mean the only way off a
+    // starting slot was a SWAP, and a swap needs the bench player to be
+    // eligible for the slot being vacated. For a position-locked slot that
+    // is often nobody: a DL coming out of DL1 needs another DL on the bench,
+    // and with none the sheet offered nothing at all and said "No other slot
+    // can take this player right now" — no reason, no way forward.
+    //
+    // The bench limit was never a roster limit. It caps how many players you
+    // may PARK, and moving a starter to the bench doesn't add anyone — the
+    // roster is the same size, the starting slot simply goes empty. The
+    // server agrees and always has: setFantasyLineup validates starter-slot
+    // uniqueness and IR capacity and does not check the bench at all.
+    //
+    // So offer the move and let the starting slot empty out. Deliberately not
+    // back-filled, the same principle applyMove already follows for an empty
+    // spot: a hole you can see beats a rearrangement you didn't ask for.
+    //
+    // Covers IR -> bench too, which had the identical dead end: a player
+    // still carrying an Out designation could not be activated onto a full
+    // bench, because no healthy bench player can be swapped onto IR.
+    //
+    // movable() still applies, so a kickoff-locked starter is still refused.
+    // That is a scoring-integrity rule, not a capacity one — his points are
+    // already counted and benching him would remove them.
+    const benchOccupied = rows.filter(
+      (r) => r.slot === BENCH && r.player_id !== player.player_id,
+    ).length
+    const benchIsFull = benchOccupied >= Math.max(Number(benchLimit || 0), 0)
+    if (player.slot !== BENCH && benchIsFull && movable(player, BENCH)) {
+      options.push({
+        key: `${BENCH}#overflow`,
+        kind: 'move',
+        label: 'BN',
+        slotKey: BENCH,
+        spotId: `${BENCH}#overflow`,
+        occupant: null,
+        occupantTo: null,
+      })
+    }
+
     // Collapse interchangeable empty spots. Seven open bench slots produced
     // seven identical "Empty BN" rows, and picking any of them wrote exactly
     // the same thing — the choice was noise, not a choice. Same for two empty
