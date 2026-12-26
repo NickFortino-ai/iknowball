@@ -699,8 +699,15 @@ export function useSetFantasyWeeklyLineup(leagueId) {
 export function useResolveIneligibleIr(leagueId) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (dropPlayerId = null) =>
-      api.post(`/leagues/${leagueId}/fantasy/resolve-ir`, { drop_player_id: dropPlayerId }),
+    // Accepts a bare drop id (the Clear IR banner's original shape) or
+    // { dropPlayerId, activatePlayerId } to move one named player off IR.
+    mutationFn: (arg = null) => {
+      const opts = arg && typeof arg === 'object' ? arg : { dropPlayerId: arg }
+      return api.post(`/leagues/${leagueId}/fantasy/resolve-ir`, {
+        drop_player_id: opts.dropPlayerId || null,
+        activate_player_id: opts.activatePlayerId || null,
+      })
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['leagues', leagueId, 'fantasy', 'roster'] })
       queryClient.invalidateQueries({ queryKey: ['leagues', leagueId, 'fantasy', 'transactions'] })

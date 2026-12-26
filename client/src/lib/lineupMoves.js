@@ -198,8 +198,23 @@ export function buildMoveOptions({ anchor, roster, starterSlots, benchLimit, irL
     const activeCap = (starterSlots?.length || 0) + Math.max(Number(benchLimit || 0), 0)
     const activeAfter = rows.filter((r) => r.slot !== IR).length + (player.slot === IR ? 1 : 0)
     const wouldOverfillRoster = activeAfter > activeCap
-    if (player.slot !== BENCH && benchIsFull && movable(player, BENCH) && !wouldOverfillRoster) {
-      options.push({
+    if (player.slot !== BENCH && benchIsFull && movable(player, BENCH)) {
+      // Withholding this silently was the wrong answer. An option that is
+      // unavailable for a reason the manager can ACT on belongs on the list,
+      // saying what it needs — the same principle as the Clear IR banner,
+      // which names the remedy rather than only refusing.
+      //
+      // Only reachable coming off IR: a free bench spot implies the active
+      // roster is under cap, so a full bench is the only way to get here.
+      options.push(wouldOverfillRoster ? {
+        key: `${BENCH}#needs-drop`,
+        kind: 'needs_drop',
+        label: 'BN',
+        slotKey: BENCH,
+        spotId: `${BENCH}#needs-drop`,
+        occupant: null,
+        occupantTo: null,
+      } : {
         key: `${BENCH}#overflow`,
         kind: 'move',
         label: 'BN',

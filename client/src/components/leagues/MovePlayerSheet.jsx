@@ -182,6 +182,15 @@ export default function MovePlayerSheet({
                     injury={p.nfl_players?.injury_status}
                     right={proj(p)}
                   />
+                ) : opt.kind === 'needs_drop' ? (
+                  // Available, but it costs a roster spot. Says the price up
+                  // front instead of being withheld with no explanation.
+                  <div className="flex-1 text-left">
+                    <div className="text-sm font-semibold text-text-primary">Move to bench</div>
+                    <div className="text-[11px] text-text-muted leading-snug">
+                      Your roster is full — you'll pick someone to drop
+                    </div>
+                  </div>
                 ) : (
                   // An empty destination. Dashed, matching the empty rows on
                   // My Team so the sheet reads as the same surface.

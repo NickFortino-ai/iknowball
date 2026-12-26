@@ -664,10 +664,11 @@ export default function FantasyMyTeam({ league }) {
   // A healed player on IR blocks every roster move, and clearing him needs
   // roster room — which needs a drop, which is itself blocked. The server
   // resolves both in one call; this asks first so the manager chooses who goes.
-  async function handleResolveIr(dropPlayerId = null) {
+  async function handleResolveIr(dropPlayerId = null, activatePlayerId = null) {
     try {
-      const res = await resolveIr.mutateAsync(dropPlayerId)
+      const res = await resolveIr.mutateAsync({ dropPlayerId, activatePlayerId })
       setIrDropModal(null)
+      setMoveAnchor(null)
       const moved = (res?.moved || []).join(' and ')
       toast(
         res?.dropped
@@ -678,7 +679,7 @@ export default function FantasyMyTeam({ league }) {
     } catch (err) {
       const body = err.body || err.response || {}
       if (body.needs_drop) {
-        setIrDropModal({ names: body.ineligible_ir_players || [] })
+        setIrDropModal({ names: body.ineligible_ir_players || [], activatePlayerId })
         return
       }
       toast(err.message || 'Could not clear IR', 'error')
@@ -694,6 +695,21 @@ export default function FantasyMyTeam({ league }) {
   async function handleMovePick(option) {
     const anchor = moveAnchor
     if (!anchor || savingMove) return
+
+    // Not a lineup save — taking this player off IR needs a roster spot that
+    // doesn't exist yet. Hand it to the same server call the Clear IR banner
+    // uses, which drops and activates in one transaction so the roster never
+    // sits in an illegal state.
+    if (option.kind === 'needs_drop') {
+      const row = (roster || []).find((r) => r.player_id === anchor.playerId)
+      setMoveAnchor(null)
+      setIrDropModal({
+        names: [row?.nfl_players?.full_name || 'That player'],
+        activatePlayerId: anchor.playerId,
+      })
+      return
+    }
+
     const nextSlots = applyMove({ anchor, option, roster })
 
     setSavingMove(true)
@@ -955,12 +971,20 @@ export default function FantasyMyTeam({ league }) {
           dropsNeeded={1}
           includeIr
           title="Roster is full"
-          description={`${irDropModal.names.join(' and ')} ${irDropModal.names.length === 1 ? 'is' : 'are'} no longer eligible for IR and must move to your bench. Choose a player to drop.`}
-          confirmLabel="Drop and clear IR"
-          pendingLabel="Clearing…"
+          description={
+            // Two routes in. The banner CLEARS healed players — they have to
+            // move. The lineup sheet ACTIVATES one the manager chose, who may
+            // still be legitimately Out; telling him that player is "no
+            // longer eligible" would be false.
+            irDropModal.activatePlayerId
+              ? `Moving ${irDropModal.names[0]} off IR fills your last roster spot. Choose a player to drop.`
+              : `${irDropModal.names.join(' and ')} ${irDropModal.names.length === 1 ? 'is' : 'are'} no longer eligible for IR and must move to your bench. Choose a player to drop.`
+          }
+          confirmLabel={irDropModal.activatePlayerId ? 'Drop and activate' : 'Drop and clear IR'}
+          pendingLabel={irDropModal.activatePlayerId ? 'Activating…' : 'Clearing…'}
           isPending={resolveIr.isPending}
           onCancel={() => setIrDropModal(null)}
-          onConfirm={(dropIds) => handleResolveIr(dropIds?.[0] || null)}
+          onConfirm={(dropIds) => handleResolveIr(dropIds?.[0] || null, irDropModal.activatePlayerId || null)}
         />
       )}
 
