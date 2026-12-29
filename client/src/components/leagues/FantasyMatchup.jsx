@@ -195,7 +195,7 @@ function ProfileAvatar({ user, onOpenProfile, className }) {
   )
 }
 
-function MatchupCard({ matchup, myId, weekStatus, isExpanded, onToggle, onOpenProfile, onPlayerClick, blurbIds, starterSet, slotLabels, isChampionship, compact = false }) {
+function MatchupCard({ matchup, myId, weekStatus, isExpanded, onToggle, onOpenProfile, onPlayerClick, blurbIds, starterSet, slotLabels, isChampionship, roundLabel = null, compact = false }) {
   const isMyMatchup = matchup.home_user?.id === myId || matchup.away_user?.id === myId
   const isCompleted = matchup.status === 'completed' || weekStatus === 'past'
   const homeWinning = (matchup.home_points || 0) >= (matchup.away_points || 0)
@@ -234,9 +234,23 @@ function MatchupCard({ matchup, myId, weekStatus, isExpanded, onToggle, onOpenPr
     <div className={`rounded-xl border-2 overflow-hidden ${
       isChampionship
         ? 'border-yellow-400 shadow-[0_0_18px_-4px_rgba(250,204,21,0.55)]'
-        : isMyMatchup ? 'border-accent/40' : 'border-text-primary/20'
+        : roundLabel ? 'border-yellow-400/50'
+          : isMyMatchup ? 'border-accent/40' : 'border-text-primary/20'
     }`}>
-      {isChampionship && (
+      {/* One header, not two. This used to be hardcoded "Championship" and
+          only appeared on the final; the round name arrived as a separate
+          orange bar stacked above it, so a semifinal read "CHAMPIONSHIP
+          SEMIFINAL" over "CHAMPIONSHIP". The gold frame already does the
+          work — it just needed to say which game this is.
+          The title game keeps the full-strength border and glow so it still
+          outranks the rest of the bracket. */}
+      {roundLabel ? (
+        <div className={`text-[10px] uppercase tracking-widest font-bold text-center py-1 ${
+          isChampionship ? 'bg-yellow-400/15 text-yellow-400' : 'bg-yellow-400/10 text-yellow-400/80'
+        }`}>
+          {roundLabel}
+        </div>
+      ) : isChampionship && (
         <div className="bg-yellow-400/15 text-yellow-400 text-[10px] uppercase tracking-widest font-bold text-center py-1">
           Championship
         </div>
@@ -1108,6 +1122,7 @@ export default function FantasyMatchup({ league, fantasySettings }) {
               blurbIds={blurbIds}
               starterSet={starterSet}
               slotLabels={slotLabels}
+              roundLabel={playoffLabelFor(mine)}
               isChampionship={playoffLabelFor(mine) === 'Championship'}
             />
           ) : byeMatchup ? (
@@ -1169,25 +1184,11 @@ export default function FantasyMatchup({ league, fantasySettings }) {
               blurbIds={blurbIds}
               starterSet={starterSet}
               slotLabels={slotLabels}
+              roundLabel={roundLabel}
               isChampionship={isChampionship}
             />
           )
-          if (!roundLabel) return card
-          return (
-            <div key={matchup.id} className="rounded-xl overflow-hidden border border-accent/30">
-              {/* Championship gets the solid accent; everything else a tint, so
-                  the title game reads as the one that matters at a glance
-                  rather than every banner shouting equally. */}
-              <div
-                className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-wider ${
-                  isChampionship ? 'bg-accent text-white' : 'bg-accent/15 text-accent'
-                }`}
-              >
-                {roundLabel}
-              </div>
-              {card}
-            </div>
-          )
+          return card
         })
       )}
 
