@@ -9260,21 +9260,40 @@ export async function advancePlayoffRound(leagueId, week) {
       continue // Championship completion handled below
     }
 
-    // Advance winner to next main-bracket round
+    // Advance winner to next main-bracket round.
+    //
+    // ONLY when the seat actually changes. runPlayoffLifecycle re-runs on
+    // every scoring pass, and this function has no other idempotency: the
+    // UPDATE is harmless on a repeat (it writes the same user into the same
+    // slot) but the notification is not, and every pass sent another one.
+    // Managers got the same "advancing to the next round" over and over.
+    //
+    // The seat itself is the marker — no new column needed. A genuine
+    // re-seat, say a stat correction flipping the result, writes a different
+    // user and correctly notifies him.
     const winTarget = def.winners[m.bracket_position]
     if (winTarget && !m.is_consolation) {
       const [targetBp, slot] = winTarget
       const target = byBp[targetBp]
       if (target) {
-        const update = slot === 'home'
-          ? { home_user_id: winnerId, seed_home: winnerSeed }
-          : { away_user_id: winnerId, seed_away: winnerSeed }
-        await supabase.from('fantasy_matchups').update(update).eq('id', target.id)
+        const alreadySeated = slot === 'home'
+          ? target.home_user_id === winnerId
+          : target.away_user_id === winnerId
+        if (!alreadySeated) {
+          const update = slot === 'home'
+            ? { home_user_id: winnerId, seed_home: winnerSeed }
+            : { away_user_id: winnerId, seed_away: winnerSeed }
+          await supabase.from('fantasy_matchups').update(update).eq('id', target.id)
+          // Keep the in-memory bracket current so a later matchup in THIS
+          // same pass reads the seat as taken.
+          if (slot === 'home') target.home_user_id = winnerId
+          else target.away_user_id = winnerId
 
-        // Notify winner
-        await createNotification(winnerId, 'fantasy_playoff_advanced',
-          'You won your playoff matchup — advancing to the next round!',
-          { leagueId, week }).catch(() => {})
+          // matchupId so the tap lands on the round they advanced INTO.
+          await createNotification(winnerId, 'fantasy_playoff_advanced',
+            'You won your playoff matchup — advancing to the next round!',
+            { leagueId, week, matchupId: target.id }).catch(() => {})
+        }
       }
     }
 
@@ -9284,16 +9303,24 @@ export async function advancePlayoffRound(leagueId, week) {
       const [targetBp, slot] = loseTarget
       const target = byBp[targetBp]
       if (target) {
-        const update = slot === 'home'
-          ? { home_user_id: loserId, seed_home: loserSeed }
-          : { away_user_id: loserId, seed_away: loserSeed }
-        await supabase.from('fantasy_matchups').update(update).eq('id', target.id)
-      }
+        const alreadySeated = slot === 'home'
+          ? target.home_user_id === loserId
+          : target.away_user_id === loserId
+        if (!alreadySeated) {
+          const update = slot === 'home'
+            ? { home_user_id: loserId, seed_home: loserSeed }
+            : { away_user_id: loserId, seed_away: loserSeed }
+          await supabase.from('fantasy_matchups').update(update).eq('id', target.id)
+          if (slot === 'home') target.home_user_id = loserId
+          else target.away_user_id = loserId
 
-      // Notify loser (only for main bracket losses)
-      await createNotification(loserId, 'fantasy_playoff_eliminated',
-        'Your playoff run is over. You\'ll play in the consolation bracket.',
-        { leagueId, week }).catch(() => {})
+          // Was outside the `if (target)` above, so it fired on every pass
+          // even when nothing moved — the same flurry as the winner's.
+          await createNotification(loserId, 'fantasy_playoff_eliminated',
+            'Your playoff run is over. You\'ll play in the consolation bracket.',
+            { leagueId, week, matchupId: target.id }).catch(() => {})
+        }
+      }
     }
 
     // Elimination stamp: loser is done if they have no downstream
