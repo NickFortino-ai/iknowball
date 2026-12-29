@@ -1,31 +1,11 @@
 import { usePlayoffBracket } from '../../hooks/useLeagues'
+// Tables moved to lib/playoffLabels so the All Matchups banners and these
+// column headers cannot drift apart.
+import { ROUND_LABELS, CONSOLATION_LABELS } from '../../lib/playoffLabels'
 import { useAuth } from '../../hooks/useAuth'
 import Avatar from '../ui/Avatar'
 import { SkeletonCard } from '../ui/Skeleton'
 
-const ROUND_LABELS = {
-  4: { 1: 'Semifinals', 2: 'Championship' },
-  6: { 1: 'Wild Card', 2: 'Semifinals', 3: 'Championship' },
-  8: { 1: 'Quarterfinals', 2: 'Semifinals', 3: 'Championship' },
-}
-
-// Consolation games labelled by what each one DECIDES, keyed on
-// bracket_position to match BRACKET_DEFS on the server.
-//
-// These used to be labelled off the round index, which was wrong twice
-// over: it printed "Consolation R2" — an internal index with no meaning to
-// a player — and in an 8-team bracket it called BOTH round-3 consolation
-// games "3rd Place", because the 5th-place game (bp 11) shares that round
-// with the real one (bp 10).
-//
-// 6-team: bp5 is the two wild-card losers, and nothing advances out of it
-// (the server's `winners` map has no entry for 5), so it decides 5th.
-// bp7 takes the two semifinal losers and decides 3rd.
-const CONSOLATION_LABELS = {
-  4: { 4: '3rd Place' },
-  6: { 5: '5th Place', 7: '3rd Place' },
-  8: { 7: 'Consolation Semifinal', 8: 'Consolation Semifinal', 10: '3rd Place', 11: '5th Place' },
-}
 
 function BracketMatchup({ matchup, myId }) {
   if (!matchup) return null

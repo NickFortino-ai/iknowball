@@ -8,6 +8,7 @@ import { SkeletonCard } from '../ui/Skeleton'
 import PlayerDetailModal from './PlayerDetailModal'
 import UserProfileModal from '../profile/UserProfileModal'
 import PlayoffBracket from './PlayoffBracket'
+import { playoffMatchupLabel } from '../../lib/playoffLabels'
 import BlurbDot, { markBlurbSeen } from './BlurbDot'
 import InjuryBadge from '../ui/InjuryBadge'
 
@@ -1108,7 +1109,18 @@ export default function FantasyMatchup({ league, fantasySettings }) {
         sorted.map((matchup) => {
           const isExpanded = expandedMatchups.has(matchup.id)
           const isChampionship = isPlayoffWeek && !matchup.is_consolation && matchup.round === maxRound
-          return (
+          // What this specific game decides. Without it the semifinals, the
+          // 3rd-place game and the consolation bracket were an undifferentiated
+          // stack of cards — the list gave no clue which one was for the title.
+          const roundLabel = isPlayoffWeek
+            ? playoffMatchupLabel({
+              playoffTeams: bracketData?.playoff_teams,
+              round: matchup.round,
+              bracketPosition: matchup.bracket_position,
+              isConsolation: matchup.is_consolation,
+            })
+            : null
+          const card = (
             <MatchupCard
               key={matchup.id}
               compact
@@ -1129,6 +1141,22 @@ export default function FantasyMatchup({ league, fantasySettings }) {
               slotLabels={slotLabels}
               isChampionship={isChampionship}
             />
+          )
+          if (!roundLabel) return card
+          return (
+            <div key={matchup.id} className="rounded-xl overflow-hidden border border-accent/30">
+              {/* Championship gets the solid accent; everything else a tint, so
+                  the title game reads as the one that matters at a glance
+                  rather than every banner shouting equally. */}
+              <div
+                className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-wider ${
+                  isChampionship ? 'bg-accent text-white' : 'bg-accent/15 text-accent'
+                }`}
+              >
+                {roundLabel}
+              </div>
+              {card}
+            </div>
           )
         })
       )}
