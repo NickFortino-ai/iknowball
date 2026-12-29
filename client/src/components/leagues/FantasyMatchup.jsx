@@ -949,7 +949,23 @@ export default function FantasyMatchup({ league, fantasySettings }) {
   //   2. Higher round ahead of lower (championship ahead of semis)
   //   3. Bracket position ASC as final tiebreak
   // Regular season: existing "my matchup first" behavior.
-  const maxRound = matchups.reduce((mx, m) => Math.max(mx, m.round || 0), 0)
+  // What each playoff game decides. One helper so the banner and the
+  // championship styling can never disagree.
+  //
+  // NOT `max(round) across this week's matchups`, which is what this used to
+  // be. That reads the deepest round PLAYED THIS WEEK, so in the semifinal
+  // week both semifinals came back as the championship. It went unnoticed
+  // because the matchup payload dropped `round` entirely — maxRound was
+  // always 0 and nothing ever matched — so the bug only became visible the
+  // moment the server started sending the field.
+  const playoffLabelFor = (m) => (isPlayoffWeek
+    ? playoffMatchupLabel({
+      playoffTeams: bracketData?.playoff_teams,
+      round: m?.round,
+      bracketPosition: m?.bracket_position,
+      isConsolation: m?.is_consolation,
+    })
+    : null)
   const sorted = [...matchups]
     .filter((m) => (isPlayoffWeek ? m.home_user && m.away_user : true))
     .sort((a, b) => {
@@ -1092,7 +1108,7 @@ export default function FantasyMatchup({ league, fantasySettings }) {
               blurbIds={blurbIds}
               starterSet={starterSet}
               slotLabels={slotLabels}
-              isChampionship={isPlayoffWeek && !mine.is_consolation && mine.round === maxRound}
+              isChampionship={playoffLabelFor(mine) === 'Championship'}
             />
           ) : byeMatchup ? (
             <div className="rounded-xl border border-accent/40 bg-bg-primary/60 px-4 py-5 text-center">
@@ -1129,18 +1145,11 @@ export default function FantasyMatchup({ league, fantasySettings }) {
         // whole tab for the only thing you had to scroll past to see the rest.
         sorted.map((matchup) => {
           const isExpanded = expandedMatchups.has(matchup.id)
-          const isChampionship = isPlayoffWeek && !matchup.is_consolation && matchup.round === maxRound
           // What this specific game decides. Without it the semifinals, the
           // 3rd-place game and the consolation bracket were an undifferentiated
           // stack of cards — the list gave no clue which one was for the title.
-          const roundLabel = isPlayoffWeek
-            ? playoffMatchupLabel({
-              playoffTeams: bracketData?.playoff_teams,
-              round: matchup.round,
-              bracketPosition: matchup.bracket_position,
-              isConsolation: matchup.is_consolation,
-            })
-            : null
+          const roundLabel = playoffLabelFor(matchup)
+          const isChampionship = roundLabel === 'Championship'
           const card = (
             <MatchupCard
               key={matchup.id}
