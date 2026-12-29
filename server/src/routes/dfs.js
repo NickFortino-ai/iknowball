@@ -997,6 +997,13 @@ router.get('/matchup-live', async (req, res) => {
 
     return {
       id: m.id,
+      // Bracket identity. select('*') fetches these but the payload is
+      // hand-built, so they were being dropped on the floor — the client got
+      // matchups with no idea which was the championship. isChampionship in
+      // FantasyMatchup has therefore never fired, and the playoff round
+      // banners rendered nothing at all. Payload builds and SELECTs are
+      // separate; a column does not surface just because it was fetched.
+      round: m.round, bracket_position: m.bracket_position, is_consolation: m.is_consolation,
       home_user: m.home_user,
       away_user: m.away_user,
       home_points: Math.round(homePoints * 100) / 100,
@@ -1117,6 +1124,7 @@ router.get('/matchup-week', async (req, res) => {
       const awayStarters = awayRoster.filter((r) => SLOT_ORDER.includes(r.slot))
       return {
         id: m.id, status: m.status,
+        round: m.round, bracket_position: m.bracket_position, is_consolation: m.is_consolation,
         home_user: m.home_user, away_user: m.away_user,
         home_points: 0, away_points: 0,
         home_projected: Math.round(homeStarters.reduce((s, r) => s + r.projected, 0) * 100) / 100,
@@ -1216,6 +1224,7 @@ router.get('/matchup-week', async (req, res) => {
       const ap = Number(m.away_points) || awayStarters.reduce((s, r) => s + r.points, 0)
       return {
         id: m.id, status: m.status || 'completed',
+        round: m.round, bracket_position: m.bracket_position, is_consolation: m.is_consolation,
         home_user: m.home_user, away_user: m.away_user,
         home_points: Math.round(hp * 100) / 100,
         away_points: Math.round(ap * 100) / 100,
@@ -1242,6 +1251,7 @@ router.get('/matchup-week', async (req, res) => {
   // schedule with status info — client will overlay live data separately.
   const enriched = matchups.map((m) => ({
     id: m.id, status: m.status || 'active',
+    round: m.round, bracket_position: m.bracket_position, is_consolation: m.is_consolation,
     home_user: m.home_user, away_user: m.away_user,
     home_points: Number(m.home_points) || 0,
     away_points: Number(m.away_points) || 0,
