@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useRef } from 'react'
 import { buildStarterSlots as buildSlots } from '../../lib/rosterSlots'
 import { useAuth } from '../../hooks/useAuth'
 import { useReadState, useMarkRead, READ_KINDS } from '../../hooks/useReadState'
@@ -853,6 +853,27 @@ export default function FantasyMatchup({ league, fantasySettings }) {
   const currentWeek = fantasySettings?.current_week || fantasySettings?.single_week || 1
   const totalWeeks = fantasySettings?.championship_week || 17
   const [viewWeek, setViewWeek] = useState(currentWeek)
+
+  // fantasySettings is a React Query result, so it is undefined on the FIRST
+  // render. currentWeek then falls through its || chain to 1, useState keeps
+  // that initial value forever, and the tab opens on Week 1 — for a league
+  // in its playoffs, the first regular-season week of the season.
+  //
+  // Surfaced by the playoff notifications now that they are tappable (every
+  // tap is a cold load), but it was never notification-specific: any first
+  // paint that beat the settings query did it.
+  //
+  // Sync once, when the real week first arrives. The ref makes it one-shot so
+  // it can never yank a manager back out of a week he paged to himself, and
+  // hasUserPickedWeek covers the case where he beats the query to it.
+  const hasUserPickedWeek = useRef(false)
+  const didSyncWeek = useRef(false)
+  useEffect(() => {
+    if (didSyncWeek.current || hasUserPickedWeek.current) return
+    if (!fantasySettings) return
+    didSyncWeek.current = true
+    setViewWeek(currentWeek)
+  }, [fantasySettings, currentWeek])
   const playoffStartWeek = fantasySettings?.playoff_start_week || 15
   const isPlayoffWeek = viewWeek >= playoffStartWeek
 
@@ -971,7 +992,7 @@ export default function FantasyMatchup({ league, fantasySettings }) {
       {/* Week selector */}
       <div className="flex items-center justify-center gap-3">
         <button
-          onClick={() => setViewWeek((w) => Math.max(1, w - 1))}
+          onClick={() => { hasUserPickedWeek.current = true; setViewWeek((w) => Math.max(1, w - 1)) }}
           disabled={viewWeek <= 1}
           className="p-2 rounded-lg text-text-muted hover:text-text-primary disabled:opacity-30"
         >
@@ -986,7 +1007,7 @@ export default function FantasyMatchup({ league, fantasySettings }) {
           </div>
         </div>
         <button
-          onClick={() => setViewWeek((w) => Math.min(totalWeeks, w + 1))}
+          onClick={() => { hasUserPickedWeek.current = true; setViewWeek((w) => Math.min(totalWeeks, w + 1)) }}
           disabled={viewWeek >= totalWeeks}
           className="p-2 rounded-lg text-text-muted hover:text-text-primary disabled:opacity-30"
         >
