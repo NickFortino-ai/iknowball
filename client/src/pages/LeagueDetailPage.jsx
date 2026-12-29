@@ -2283,10 +2283,26 @@ export default function LeagueDetailPage() {
     setSearchParams(next, { replace: true })
   }, [league, fantasySettings, profile?.id, searchParams, setSearchParams])
 
+  // True while the tab list could still CHANGE under us.
+  //
+  // getLeagueTabs branches on fantasySettings.format, and a salary cap league
+  // whose settings have not landed yet is indistinguishable from a
+  // traditional one — so it gets the traditional tab list, which contains no
+  // Thread tab at all. A ?tab=Thread deep link then matched nothing, gave up
+  // silently, and the default-tab effect below claimed tabInitialized with
+  // activeTab still 0. That is how a "Hiro mentioned you in the thread"
+  // notification landed on a completely different tab.
+  const needsFantasySettings = league?.format === 'fantasy'
+    || SINGLE_STAT_FORMATS.includes(league?.format)
+  const tabListPending = needsFantasySettings && fantasySettings === undefined
+
   // Deep link via ?tab=Trades, ?tab=My+Team, ?tab=Live, etc.
   useEffect(() => {
     if (!league || tabInitialized) return
     const urlTab = searchParams.get('tab')
+    // Wait for the real list rather than resolve against a provisional one.
+    // The effect re-runs when fantasySettings arrives.
+    if (urlTab && tabListPending) return
     if (urlTab) {
       const commish = league.commissioner_id === profile?.id
       const tabs = getLeagueTabs(league, false, fantasySettings, true, false, commish)
@@ -2299,11 +2315,14 @@ export default function LeagueDetailPage() {
         return
       }
     }
-  }, [league, searchParams, tabInitialized, profile?.id, fantasySettings])
+  }, [league, searchParams, tabInitialized, profile?.id, fantasySettings, tabListPending])
 
   // Default tab selection
   useEffect(() => {
     if (!league || tabInitialized) return
+    // Never claim initialization out from under a pending deep link — doing
+    // so pinned the tab to 0 and the ?tab= was lost for good.
+    if (searchParams.get('tab') && tabListPending) return
 
     // Completed survivor → default to Standings
     if (league.format === 'survivor' && league.status === 'completed') {
@@ -2327,7 +2346,7 @@ export default function LeagueDetailPage() {
       if (liveIdx >= 0) setActiveTab(liveIdx)
     }
     setTabInitialized(true)
-  }, [league, tabInitialized, nbaLiveData, wnbaLiveData, mlbLiveData, isDfsFormat])
+  }, [league, tabInitialized, nbaLiveData, wnbaLiveData, mlbLiveData, isDfsFormat, searchParams, tabListPending])
 
   const [adjustingBackdrop, setAdjustingBackdrop] = useState(false)
   const [backdropY, setBackdropY] = useState(50)
