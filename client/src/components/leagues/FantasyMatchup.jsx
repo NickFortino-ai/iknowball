@@ -234,7 +234,11 @@ function MatchupCard({ matchup, myId, weekStatus, isExpanded, onToggle, onOpenPr
     <div className={`rounded-xl border-2 overflow-hidden ${
       isChampionship
         ? 'border-yellow-400 shadow-[0_0_18px_-4px_rgba(250,204,21,0.55)]'
-        : roundLabel ? 'border-yellow-400/50'
+        : roundLabel
+          // Three tiers, dimming with what the game is worth. A placement
+          // game and a semifinal shared one treatment, so 5th Place carried
+          // the same weight on screen as a game for a place in the final.
+          ? (matchup.is_consolation ? 'border-yellow-400/30' : 'border-yellow-400/60')
           : isMyMatchup ? 'border-accent/40' : 'border-text-primary/20'
     }`}>
       {/* One header, not two. This used to be hardcoded "Championship" and
@@ -246,7 +250,11 @@ function MatchupCard({ matchup, myId, weekStatus, isExpanded, onToggle, onOpenPr
           outranks the rest of the bracket. */}
       {roundLabel ? (
         <div className={`text-[10px] uppercase tracking-widest font-bold text-center py-1 ${
-          isChampionship ? 'bg-yellow-400/15 text-yellow-400' : 'bg-yellow-400/10 text-yellow-400/80'
+          isChampionship
+            ? 'bg-yellow-400/15 text-yellow-400'
+            : matchup.is_consolation
+              ? 'bg-yellow-400/5 text-yellow-400/60'
+              : 'bg-yellow-400/10 text-yellow-400/90'
         }`}>
           {roundLabel}
         </div>
