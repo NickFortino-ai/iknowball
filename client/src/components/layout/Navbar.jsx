@@ -311,6 +311,15 @@ function getNotificationRoute(notification) {
     case 'fantasy_playoff_missed':
       return metadata?.leagueId ? `/leagues/${metadata.leagueId}?tab=Standings` : null
 
+    // Bracket results → Matchups, which is where the bracket and the round
+    // they just advanced into actually live. Both were missing from this
+    // switch, so they hit `default: return null` and rendered as dead rows —
+    // no cursor, no hover, no navigation — which is exactly the thing the
+    // clinched/missed cases above were added to fix.
+    case 'fantasy_playoff_advanced':
+    case 'fantasy_playoff_eliminated':
+      return metadata?.leagueId ? `/leagues/${metadata.leagueId}?tab=Matchups` : null
+
     case 'fantasy_bye_warning':
       return metadata?.leagueId ? `/leagues/${metadata.leagueId}?tab=My+Team` : null
 
