@@ -456,11 +456,20 @@ export default function PlayerBlurbsPanel() {
                     className={`flex-1 min-w-0 ${canExpand ? 'cursor-pointer' : ''}`}
                     onClick={canExpand ? () => setExpandedId(isExpanded ? null : player.id) : undefined}
                   >
+                    {/* The injury badge sat immediately after POS · TEAM, so on
+                        a narrow screen a long designation squeezed the two
+                        items to its left: "CeeDee Lamb" truncated to "CeeDee
+                        La..." and "WR · DAL" wrapped onto two lines, for a
+                        tag that needs no particular position at all.
+                        ml-auto parks it on the right edge and gives the row's
+                        slack back to the name. min-w-0 is what lets `truncate`
+                        actually shrink a flex child, and the other two are
+                        shrink-0 so they never give up space again. */}
                     <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold text-text-primary truncate">{player.full_name}</span>
-                      <span className="text-[10px] text-text-muted">{player.position} · {player.team}</span>
+                      <span className="text-sm font-semibold text-text-primary truncate min-w-0">{player.full_name}</span>
+                      <span className="text-[10px] text-text-muted shrink-0 whitespace-nowrap">{player.position} · {player.team}</span>
                       {player.injury_status && (
-                        <span className={`text-[10px] font-bold px-1 py-0.5 rounded ${
+                        <span className={`text-[10px] font-bold px-1 py-0.5 rounded ml-auto shrink-0 whitespace-nowrap ${
                           player.injury_status === 'Out' ? 'bg-incorrect/20 text-incorrect'
                           : player.injury_status === 'Probable' ? 'bg-correct/20 text-correct'
                           : 'bg-yellow-500/20 text-yellow-500'
