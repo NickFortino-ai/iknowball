@@ -2572,14 +2572,37 @@ export async function getFantasyStandings(leagueId) {
   const isSalaryCap = settingsRow?.format === 'salary_cap'
   const championMetric = settingsRow?.champion_metric || 'total_points'
 
-  // All matchups for this league, ordered so we can compute streaks
-  // chronologically. Paginate for safety — very large leagues with long
-  // seasons could approach the 1000-row cap.
+  // REGULAR SEASON ONLY — standings freeze when the playoffs start.
+  //
+  // `round is null` is the regular-season marker; every bracket and
+  // consolation game carries a round. Without this filter playoff results
+  // kept accruing into W-L-T, PF and PA, which is not how any other platform
+  // behaves and produced a table that actively misled:
+  //
+  //   - A team knocked OUT of the playoffs climbed past a team still alive
+  //     by winning a consolation game. In the John Madden Invitational the
+  //     3 seed (10-4) sat 5th, below a 9-5 team that lost in round one.
+  //   - The 1 seed's record got WORSE for reaching the semifinal and losing
+  //     it (12-2 displayed as 12-3).
+  //   - Byes make it structurally unfair: in a 6-team bracket the 1 and 2
+  //     seeds skip round one, so teams end on different games played.
+  //
+  // PF freezes with the record deliberately. It is the sort tiebreaker, so
+  // freezing W-L alone would leave a "frozen" table that still quietly
+  // reordered itself underneath.
+  //
+  // The playoffs are not lost — the bracket is their record, and it keeps
+  // the structure that makes them mean anything. /playoff-bracket has always
+  // filtered this way; the two queries simply disagreed.
+  //
+  // Seeding is unaffected either way: generatePlayoffBracket reads
+  // `.lt('week', startWeek)` rather than this.
   const matchups = await fetchAll(
     supabase
       .from('fantasy_matchups')
       .select('week, home_user_id, away_user_id, home_points, away_points, status')
       .eq('league_id', leagueId)
+      .is('round', null)
       .order('week', { ascending: true })
   )
 
