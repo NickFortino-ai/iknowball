@@ -2184,10 +2184,23 @@ export async function getUserPropPickHistory(userId) {
 export async function getUserLivePropStats(userId) {
   const { data, error } = await supabase
     .from('prop_picks')
-    // starts_at is REQUIRED, not decorative: enrichLockedPicksWithLiveStats
-    // keys its stat maps by the pick's own PT game date, and without this
-    // field every lookup misses and no live value renders at all.
-    .select('id, prop_id, player_props(player_name, market_key, games(starts_at, sports(key)))')
+    // Every field here is load-bearing for enrichLockedPicksWithLiveStats,
+    // which reads them off the pick it is handed. Trimming this select does
+    // not make the query cheaper, it makes the enrichment silently worse:
+    //
+    //   starts_at        keys the stat maps by the pick's own PT game date
+    //   home_team/away_team  finds the ESPN event for the NCAAF per-game box
+    //                    score, and disambiguates shared names in the NFL
+    //                    branch (two Justin Jeffersons)
+    //   status           gates the basketball "hasn't recorded it yet" zero
+    //
+    // home_team and away_team were missing, so the NCAAF fallback could
+    // never resolve an event id and never fetched a summary. Only players
+    // ESPN happened to list as a game LEADER got a live number — roughly
+    // half of quarterbacks, which is the exact gap that fallback was built
+    // to close. Devon Dampier showed nothing while Darian Mensah, the
+    // passing leader in the same game, showed 78.
+    .select('id, prop_id, player_props(player_name, market_key, games(starts_at, home_team, away_team, status, sports(key)))')
     .eq('user_id', userId)
     .eq('status', 'locked')
 
