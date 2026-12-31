@@ -4,7 +4,7 @@ import RosterList from './RosterList'
 import FantasyGlobalRankModal from './FantasyGlobalRankModal'
 import StandingsRosterBanner from './StandingsRosterBanner'
 import UserProfileModal from '../profile/UserProfileModal'
-import { useFantasyStandings, useGlobalRank } from '../../hooks/useLeagues'
+import { useFantasyStandings, useGlobalRank, useFantasySettings } from '../../hooks/useLeagues'
 import { useAuth } from '../../hooks/useAuth'
 
 export default function FantasyStandings({ league, isSalaryCap, championMetric }) {
@@ -18,6 +18,14 @@ export default function FantasyStandings({ league, isSalaryCap, championMetric }
   const [sortCol, setSortCol] = useState(null) // null = default (W-L), 'pf', 'pa'
   const [sortDir, setSortDir] = useState('desc')
   const { data: serverStandings } = useFantasyStandings(league.id)
+  // Standings freeze at the end of the regular season — playoff and
+  // consolation results live in the bracket, not here. Say so, rather than
+  // leaving managers to wonder why the table stopped moving while games are
+  // clearly still being played.
+  const { data: standingsSettings } = useFantasySettings(league.id)
+  const playoffsStarted = !isSalaryCap
+    && standingsSettings?.playoff_start_week != null
+    && (standingsSettings?.current_week ?? 0) >= standingsSettings.playoff_start_week
   const { profile } = useAuth()
   const { data: globalRankData } = useGlobalRank(league.id)
   const hasGlobalRank = globalRankData?.status === 'ok' && globalRankData?.format?.team_count > 1
@@ -109,6 +117,16 @@ export default function FantasyStandings({ league, isSalaryCap, championMetric }
 
   return (
     <div>
+      {playoffsStarted && (
+        <div className="mb-2 flex items-center gap-2">
+          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-accent/15 text-accent">
+            Regular Season
+          </span>
+          <span className="text-[11px] text-text-muted">
+            Final — playoff results are in the bracket
+          </span>
+        </div>
+      )}
       <StandingsRosterBanner canExpandRows={canExpand} />
 
       {/* Desktop: full-width table */}
