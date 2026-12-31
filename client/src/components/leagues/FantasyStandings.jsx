@@ -117,6 +117,54 @@ export default function FantasyStandings({ league, isSalaryCap, championMetric }
 
   return (
     <div>
+      {/* CEREMONIAL PODIUM — completed leagues only.
+          Ranks come from final_rank (playoff-aware placement written by
+          finalizeFantasyChampion), which getFantasyStandings sorts on, so
+          2nd is the manager who lost the championship rather than whoever
+          happened to finish second in the regular season.
+          Laid out 2-1-3 like a real podium, with block heights to match. */}
+      {isCompleted && sortedStandings.length >= 3 && (
+        <div className="mb-5 rounded-xl border border-text-primary/15 bg-bg-primary/40 px-3 pt-5 pb-0 overflow-hidden">
+          <div className="flex items-end justify-center gap-2 sm:gap-4">
+            {[2, 1, 3].map((place) => {
+              const s = sortedStandings.find((r) => r.rank === place)
+              if (!s) return null
+              const style = place === 1
+                ? { ring: 'ring-yellow-400', text: 'text-yellow-400', block: 'bg-yellow-400/20 border-yellow-400/50', h: 'h-20 sm:h-24', av: '2xl' }
+                : place === 2
+                  ? { ring: 'ring-slate-300', text: 'text-slate-300', block: 'bg-slate-300/15 border-slate-300/40', h: 'h-14 sm:h-16', av: 'xl' }
+                  : { ring: 'ring-amber-500', text: 'text-amber-500', block: 'bg-amber-500/15 border-amber-500/40', h: 'h-10 sm:h-12', av: 'xl' }
+              // Salary cap has no losses or ties — its "wins" are weeks won,
+              // so show the metric the league is actually judged on instead
+              // of a W-L that would always read "N-0".
+              const record = isSalaryCap
+                ? `${s.pointsFor?.toFixed?.(1) ?? s.pointsFor} pts`
+                : `${s.wins}-${s.losses}${s.ties ? `-${s.ties}` : ''}`
+              return (
+                <div key={place} className="flex flex-col items-center flex-1 min-w-0 max-w-[33%]">
+                  {place === 1 && <div className="text-2xl leading-none mb-1">🏆</div>}
+                  <div className={`rounded-full ring-2 ${style.ring} shrink-0`}>
+                    <Avatar user={s.user} size={style.av} />
+                  </div>
+                  <div className="mt-2 w-full text-center min-w-0">
+                    <div className="text-xs font-semibold text-text-primary truncate">
+                      {s.user?.display_name || s.user?.username}
+                    </div>
+                    {s.fantasyTeamName && (
+                      <div className="text-[10px] text-text-muted italic truncate">{s.fantasyTeamName}</div>
+                    )}
+                    <div className={`text-[10px] font-bold ${style.text}`}>{record}</div>
+                  </div>
+                  <div className={`mt-2 w-full rounded-t-lg border-t border-x ${style.block} ${style.h} flex items-start justify-center pt-1.5`}>
+                    <span className={`font-display text-xl ${style.text}`}>{place}</span>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
       {playoffsStarted && (
         <div className="mb-2 flex items-center gap-2">
           <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-accent/15 text-accent">
